@@ -92,3 +92,13 @@ Ten bugs fixed, each with a check in `e2e/regress.mjs` except the last two small
 noted here: the "done" sound could repeat, and a saved repair replayed its animations on
 opening. The seatpost now needs its clamp on first. `Stage` is memoised on purpose:
 drawing the canvas component again resets the picture quality.
+
+# Maintenance job: new brake pads
+- 9 steps, front or back. `Job` is now one of two kinds; saves from before still load.
+- Pistons are pushed back with the old pads still in, which protects them. The movement
+  is drawn larger than life, as in the braking demo.
+- During that step everything else is hidden, so dragging only turns the view.
+- Simplified: the retaining pin and spring are described but not drawn.
+- Taking the pads out and putting them in has its own view, from the brake's side: the
+  frame hides the back brake from the gear side. Touching the caliper then grabs the pads.
+- README pictures come from `npm run shots`.

@@ -453,6 +453,46 @@ async function play(name, device) {
   await page.click('#stop-job')
   await heading('Pull the bike apart')
 
+  // --- New brake pads, by hand: front on some screens, back on the others ---
+  {
+  const side = name.startsWith('iphone') ? 'front' : 'rear'
+  await page.click('#job-pads'); await page.click(`#job-${side}`); await still()
+  for (const next of ['Take the wheel out', 'Push the pistons back']) { await page.click('#act'); await heading(next); await still() }
+  const before = await view()
+  const caliper = await at(`${side}-caliper`, [0, 0, 0.012])
+  await drag(caliper, off(caliper, 60, 0))
+  assert.ok(await on(`${side}-pads`) && (await view()).az !== before.az, `${name}: dragging here should only turn the view`)
+  await page.click('#view'); await still()
+  await tap(await at(`${side}-caliper`, [0, 0, 0.012]))
+  assert.equal((await job()).pushed, 1, `${name}: tapping the caliper should push`)
+  await shot('i-push')
+  await page.click('#push'); await page.click('#push')
+  await heading('Take the old pads out')
+  await page.waitForTimeout(1000); await still()
+  const pad = await page.evaluate((id) => {
+    const { rig, g } = window.__bike
+    const b = rig.bounds(id), c = document.querySelector('canvas').getBoundingClientRect()
+    const s = g.toScreen(b.getCenter(b.min.clone()))
+    return { x: s.x + c.left, y: s.y + c.top }
+  }, `${side}-pads`)
+  await drag(pad, off(pad, 20, -away))
+  await heading('Old pads and new')
+  await still(); await shot('j-compare')
+  await page.click('#resin'); await heading('Put the new pads in')
+  await page.waitForTimeout(1200); await still()
+  for (const next of ['Put the wheel back', 'Put the axle back', 'Squeeze until it’s firm']) { await page.click('#act'); await heading(next); await still() }
+  await tap(await at(side === 'front' ? 'left-lever' : 'right-lever', [0.03, 0.016, 0]))
+  assert.equal((await job()).firm, 1, `${name}: tapping the lever should squeeze it`)
+  for (let i = 0; i < 3; i++) await page.click('#squeeze-lever')
+  await heading('Done! Now bed them in')
+  await page.waitForTimeout(1000); await still()
+  // Nothing is left out of place, or hidden.
+  const rest = await page.evaluate(() => [...window.__bike.rig.pieces].filter(([k, o]) => /pads|caliper|blade/.test(k) && o.matrix.elements.some((v, i) => Math.abs(v - (i % 5 ? 0 : 1)) > 1e-6)).map(([k]) => k))
+  assert.deepEqual(rest, [], `${name}: pieces left out of place`)
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().fitted.size), 39)
+  await page.click('#stop-job')
+  }
+
   assert.deepEqual(errors, [], `${name}: console errors`)
   } catch (e) { await shot('FAILED').catch(() => {}); throw e }
   await context.close()
