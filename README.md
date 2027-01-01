@@ -8,6 +8,9 @@ A 3D road bike for the browser, in 39 pieces.
 - **Workshop:** pull parts off by touch, in a realistic order, and put them back. With
   hints and undo, and progress is saved in the browser.
 
+Changes to `main` are tested and put on <https://satharun.github.io/roadbike/> by
+`.github/workflows/pages.yml`.
+
 [Design spec](.10x/specs/2026-12-31-road-bike-explorer-design.md) ·
 [Status](.10x/status.md)
 
