@@ -59,6 +59,18 @@ export class Rig {
     this.tick(0)
   }
 
+  /** Start from saved progress, with nothing moving. */
+  restore(fitted: ReadonlySet<PartId>, exploring: boolean) {
+    this.explore = this.exploreGoal = exploring ? 1 : 0
+    const loose = PART_IDS.filter((id) => !fitted.has(id))
+    for (const id of loose) this.body(id).mode = 'free'
+    for (const id of loose) {
+      const { pos, quat } = this.floorPose(id)
+      this.hold(id, pos, quat)
+    }
+    this.tick(0)
+  }
+
   body(id: PartId) { return this.bodies.get(id)! }
 
   /** Pose of a part when attached to whatever it travels with, slid out by `slide`. */

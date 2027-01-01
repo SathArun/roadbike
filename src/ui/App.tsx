@@ -4,6 +4,7 @@ import { GROUPS, PARTS, REMOVABLE, type PartId } from '../parts'
 import { whyBlocked } from '../rules'
 import { Scene, actions } from '../scene/Scene'
 import { useBike, type Mode } from '../store'
+import { Guide } from './Guide'
 import { Finder } from './Finder'
 import { ToolIcon } from './ToolIcon'
 
@@ -30,10 +31,10 @@ function Message() {
   const message = useBike((s) => s.message)
   useEffect(() => {
     if (!message) return
-    const t = setTimeout(useBike.getState().hush, 4000)
+    const t = setTimeout(useBike.getState().hush, message.tone === 'hint' ? 7000 : 3500)
     return () => clearTimeout(t)
   }, [message])
-  return <p className="message" role="status">{message && <span key={message.key}>{message.text}</span>}</p>
+  return <p className="message" role="status">{message && <span key={message.key} className={message.tone}>{message.text}</span>}</p>
 }
 
 function Modes() {
@@ -105,7 +106,7 @@ function ExplorePanel() {
 }
 
 function WorkshopPanel() {
-  const { fitted, selected, select, say, setMode } = useBike()
+  const { fitted, history, selected, select, say, setMode } = useBike()
   const off = REMOVABLE.filter((id) => !fitted.has(id))
   const part = selected && PARTS[selected]
   const isOn = selected !== null && fitted.has(selected)
@@ -152,9 +153,11 @@ function WorkshopPanel() {
         ))}
       </div>
       <div className="foot">
-        <span>{off.length === 0 ? 'All parts on' : `${off.length} of ${REMOVABLE.length} off`}</span>
+        <button id="undo" className="pill" disabled={history.length === 0} onClick={actions.undo}>Undo</button>
+        <button id="hint" className="pill" onClick={actions.hint}>Hint</button>
+        <span />
         <button id="strip" disabled={off.length === REMOVABLE.length} onClick={actions.strip}>Take all apart</button>
-        <button id="rebuild" disabled={off.length === 0} onClick={actions.rebuild}>Put all back</button>
+        <button id="rebuild" disabled={off.length === 0} onClick={actions.rebuild}>{off.length === 0 ? 'Put all back' : `Put ${off.length} back`}</button>
       </div>
     </>
   )
@@ -163,7 +166,20 @@ function WorkshopPanel() {
 export function App() {
   const [webgl] = useState(hasWebGL)
   const [finding, setFinding] = useState(false)
-  const { mode, select } = useBike()
+  const mode = useBike((s) => s.mode)
+  const select = useBike((s) => s.select)
+  const guide = useBike((s) => s.guide)
+  const talking = useBike((s) => s.message !== null)
+  useEffect(() => {
+    const undo = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && useBike.getState().mode === 'workshop' && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault()
+        actions.undo()
+      }
+    }
+    window.addEventListener('keydown', undo)
+    return () => window.removeEventListener('keydown', undo)
+  }, [])
   const pick = (id: PartId) => { select(id); actions.find(id) }
   return (
     <main className={mode}>
@@ -174,10 +190,17 @@ export function App() {
         <h1>Road bike workshop</h1>
         <Modes />
       </header>
-      <Message />
-      <div className="view">
-        <button id="find" onClick={() => setFinding(true)}>Find a part</button>
-        <button id="view" onClick={actions.resetView}>Reset view</button>
+      <div className="low">
+        <Message />
+        {/* A message takes the place of these for a moment, so it never hides the bike. */}
+        {talking ? null : guide ? <Guide /> : (
+          <div className="view">
+            <button id="find" onClick={() => setFinding(true)}>Find a part</button>
+            <button id="guide" aria-label="Show the guide" title="Show the guide" onClick={useBike.getState().startGuide}>?</button>
+            <span />
+            <button id="view" onClick={actions.resetView}>Reset view</button>
+          </div>
+        )}
       </div>
       <section className="panel" aria-label={mode === 'explore' ? 'About this part' : 'Workshop'}>
         {mode === 'explore' ? <ExplorePanel /> : <WorkshopPanel />}

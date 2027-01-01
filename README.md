@@ -4,7 +4,8 @@ A 3D road bike for the browser, in 39 pieces.
 
 - **Explore:** tap a part to read what it does, how it works, signs of wear, how it
   comes off and with which tool. A slider spreads the bike apart.
-- **Workshop:** pull parts off by touch, in a realistic order, and put them back.
+- **Workshop:** pull parts off by touch, in a realistic order, and put them back. With
+  hints and undo, and progress is saved in the browser.
 
 [Design spec](.10x/specs/2026-12-31-road-bike-explorer-design.md) ·
 [Status](.10x/status.md)
@@ -22,6 +23,8 @@ npm run build    # one self-contained file: dist/index.html
 | `src/parts.ts` | Every part: what it travels with, order, position, slide path, floor spot |
 | `src/cards.ts` | The text on the part cards |
 | `src/rules.ts` | What can move, and why not |
+| `src/hints.ts` | What to do next |
+| `src/save.ts` | Saved progress |
 | `src/scene/gestures.ts` | All touch and mouse handling |
 | `src/scene/rig.ts` | Where each part is, and its animation |
 | `src/scene/models.ts` | Part shapes |

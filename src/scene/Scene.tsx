@@ -13,6 +13,8 @@ import { COLOURS, type Solid } from './shapes'
 
 /** One rig for the page. Buttons in the panel move parts through it too. */
 export const rig = new Rig()
+rig.restore(useBike.getState().fitted, useBike.getState().mode === 'explore')
+let gestures: Gestures | null = null
 let cam: CameraRig | null = null
 let wake = () => {}
 
@@ -22,9 +24,10 @@ const corners = (b: THREE.Box3) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE
 const finalCorners = (id: PartId) => corners(rig.finalBounds(id, useBike.getState().fitted))
 /** Every part, and the foot of the stand. The view widens as parts reach the floor. */
 const everything = () => {
-  const { mode, fitted } = useBike.getState()
-  // The stand fits between the corner buttons. Parts on the floor would be under them.
-  if (cam) cam.bottom = mode === 'workshop' && fitted.size < PART_IDS.length ? 60 : 26
+  const { mode, fitted, guide } = useBike.getState()
+  // The stand fits between the corner buttons. Parts on the floor would be under them,
+  // and the guide is wide enough to cover both.
+  if (cam) cam.bottom = guide ? 136 : mode === 'workshop' && fitted.size < PART_IDS.length ? 60 : 26
   return [...PART_IDS.flatMap(finalCorners), new THREE.Vector3(0, 0, 0.15)]
 }
 
@@ -45,19 +48,33 @@ export const actions = {
     cam?.include(finalCorners(id), all)
     wake()
   },
-  strip() {
-    stripOrder().filter((id) => useBike.getState().fitted.has(id)).forEach((id, i) => {
-      useBike.getState().setFitted(id, false)
-      rig.toFloor(id, i * 0.07)
-    })
-    actions.resetView()
+  strip() { actions.moveAll(() => useBike.getState().commit(new Set<PartId>(['frame']))) },
+  rebuild() { actions.moveAll(() => useBike.getState().commit(new Set(PART_IDS))) },
+  undo() {
+    // Let go of anything being dragged first, so it isn't left behind.
+    gestures?.cancelAll()
+    actions.moveAll(() => useBike.getState().undo())
   },
-  rebuild() {
-    stripOrder().reverse().filter((id) => !useBike.getState().fitted.has(id)).forEach((id, i) => {
-      useBike.getState().setFitted(id, true)
-      rig.toMount(id, undefined, i * 0.07)
-    })
-    actions.resetView()
+  /** Make a change, then move every part that it affects, one shortly after another. */
+  moveAll(change: () => void) {
+    const before = useBike.getState().fitted
+    change()
+    const { fitted } = useBike.getState()
+    const order = stripOrder()
+    const off = order.filter((id) => before.has(id) && !fitted.has(id))
+    const on = order.reverse().filter((id) => !before.has(id) && fitted.has(id))
+    off.forEach((id, i) => rig.toFloor(id, i * 0.07))
+    on.forEach((id, i) => rig.toMount(id, undefined, i * 0.07))
+    const all = everything()
+    if (off.length + on.length > 1) cam?.home(all)
+    else cam?.include([...off, ...on].flatMap(finalCorners), all)
+    wake()
+  },
+  hint() {
+    useBike.getState().hint()
+    const { hinted } = useBike.getState()
+    if (hinted) cam?.include(finalCorners(hinted.id), everything())
+    wake()
   },
   wiggle(id: PartId) { rig.wiggle(id); wake() },
   resetView() { cam?.home(everything()); wake() },
@@ -82,7 +99,7 @@ const TEST = import.meta.env.MODE === 'e2e'
 const GHOST = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false })
 const GHOST_NEAR = new THREE.MeshBasicMaterial({ color: '#0fa05a', transparent: true, opacity: 0.8, depthWrite: false })
 
-/** Rings that point out what is in the way, drawn over everything else. */
+/** Rings that point things out: red for what is in the way, blue for what to do next. */
 const RINGS = Array.from({ length: 4 }, () => {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.82, 1, 48),
@@ -122,7 +139,6 @@ const HOSES = hoses()
 
 function Bike() {
   const { camera, gl, scene, size, invalidate } = useThree()
-  const gestures = useRef<Gestures | null>(null)
   const ghost = useRef<{ part: PartId; object: THREE.Object3D } | null>(null)
   const hoseRefs = useRef<(THREE.Group | null)[]>([])
   const view = useMemo(() => new CameraRig(camera as THREE.PerspectiveCamera), [camera])
@@ -135,10 +151,10 @@ function Bike() {
     cam = view
     wake = invalidate
     const g = new Gestures(gl.domElement, rig, view, invalidate, actions.landed)
-    gestures.current = g
+    gestures = g
     const detach = g.attach()
     if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl } })
-    return () => { calm.removeEventListener('change', setCalm); detach() }
+    return () => { calm.removeEventListener('change', setCalm); detach(); gestures = null }
   }, [view, gl, invalidate])
 
   useEffect(() => {
@@ -152,7 +168,7 @@ function Bike() {
   const scope = useBike((s) => s.scope)
   const first = useRef(true)
   useEffect(() => {
-    gestures.current?.cancelAll()
+    gestures?.cancelAll()
     rig.exploreGoal = mode === 'explore' ? 1 : 0
     if (first.current) first.current = false
     else view.home(everything())
@@ -174,7 +190,10 @@ function Bike() {
   // Explore fades everything but the chosen part. The workshop lights it up, along
   // with anything in its way.
   const selected = useBike((s) => s.selected)
-  const blockers = useBike((s) => s.message?.blockers)
+  const blockers = useBike((s) => (s.message?.tone === 'stop' ? s.message.parts : undefined))
+  const guide = useBike((s) => s.guide)
+  const message = useBike((s) => s.message)
+  useEffect(() => { invalidate() }, [guide, message, invalidate])
   const fitted = useBike((s) => s.fitted)
   useEffect(() => {
     const paint = (object: THREE.Object3D, fade: boolean, glow: string | null) => object.traverse((o) => {
@@ -200,7 +219,7 @@ function Bike() {
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 1 / 20)
-    const g = gestures.current
+    const g = gestures
     if (!g) return
     view.tick(dt, rig.calm)
     g.tick(dt)
@@ -233,18 +252,22 @@ function Bike() {
       })
     }
 
-    const inTheWay = useBike.getState().message?.blockers ?? []
+    const now = useBike.getState()
+    const told = now.message?.parts ?? (now.guide?.target ? [now.guide.target] : [])
+    // A part in your hand needs no pointing out.
+    const circled = told.filter((id) => id !== rig.held)
     RINGS.forEach((ring, i) => {
-      const id = inTheWay[i]
+      const id = circled[i]
       ring.visible = id !== undefined
       if (!id) return
+      ring.material.color.set(now.message?.tone === 'stop' ? '#e3262e' : '#1f45c8')
       rig.bounds(id).getCenter(ring.position)
       const pulse = rig.calm ? 1 : 1 + 0.16 * Math.sin(clock.elapsedTime * 7)
       ring.quaternion.copy(camera.quaternion)
       // About 24 px across at any zoom.
       ring.scale.setScalar(pulse * 24 * (camera.position.distanceTo(ring.position) * 0.536) / size.height)
     })
-    if (rig.busy || view.busy || (inTheWay.length > 0 && !rig.calm)) invalidate()
+    if (rig.busy || view.busy || (circled.length > 0 && !rig.calm)) invalidate()
   })
 
   return (

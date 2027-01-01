@@ -31,3 +31,19 @@ parts, take all apart / put all back. About 140,000 triangles.
 **Differs from the spec**
 - The seat clamp bolt and quick link don't have their own animation yet.
 - The ordering rules planned for milestone 3 came along with the parts.
+
+# Milestone 3: saving, undo, hints, guide
+
+**Built**
+- Progress is saved in the browser (`src/save.ts`), as the list of parts that are
+  off, with a version number. A save the rules couldn't have produced is ignored.
+- Undo, up to 100 steps. "Take all apart" counts as one. Ctrl/Cmd+Z works too. The
+  undo history itself is not saved.
+- Hints (`src/hints.ts`). With a blocked part chosen they lead to that part;
+  otherwise they carry on in the direction the person was going.
+- A four-step guide on the first visit, replayable with the ? button.
+
+**Found by testing:** hints must follow blockers in assembly order. Otherwise
+refitting the chain loops between the crank and the chainrings.
+
+**Still to do:** seat clamp and quick-link animations.

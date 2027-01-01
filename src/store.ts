@@ -1,47 +1,162 @@
 import { create } from 'zustand'
+import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
 import { PART_IDS, type GroupId, type PartId } from './parts'
-import type { Fitted } from './rules'
+import { whyBlocked, type Fitted } from './rules'
+import { load, save } from './save'
 
 export type Mode = 'explore' | 'workshop'
-interface Message { text: string; blockers: PartId[]; key: number }
+/** `parts` are circled on the bike: in red if they are in the way, in blue for a hint. */
+interface Message { text: string; tone: 'stop' | 'hint' | 'good'; parts: PartId[]; key: number }
+
+/** First-visit guide. Each step is finished by doing it. */
+export type GuideStep = 'turn' | 'tap' | 'tapped' | 'pull' | 'refit' | 'end'
+interface Guide { step: GuideStep; target: PartId | null }
 
 interface State {
   fitted: Fitted
+  /** Earlier states, newest last. */
+  history: Fitted[]
   selected: PartId | null
   message: Message | null
   mode: Mode
   /** Explore: how far the bike is spread apart, 0 to 1, and which part of it. */
   spread: number
   scope: GroupId | null
+  aim: Aim
+  /** The move last hinted at, and the blocked part it leads to. */
+  hinted: Step | null
+  goal: Step | null
+  guide: Guide | null
+  guided: boolean
   setMode: (mode: Mode) => void
   setSpread: (spread: number) => void
   setScope: (scope: GroupId | null) => void
   select: (id: PartId | null) => void
+  /** Record a move, or several made at once, as one thing to undo. */
+  commit: (fitted: Fitted) => void
   setFitted: (id: PartId, on: boolean) => void
+  /** Step back. Returns what the bike looked like before, or null. */
+  undo: () => Fitted | null
+  hint: () => void
   say: (text: string, blockers?: PartId[]) => void
   hush: () => void
+  startGuide: () => void
+  guideNext: () => void
+  endGuide: () => void
+  /** The view was turned by hand. */
+  turned: () => void
 }
 
 let key = 0
+const saved = load()
 
-export const useBike = create<State>((set) => ({
-  fitted: new Set(PART_IDS),
-  selected: null,
-  message: null,
-  mode: 'explore',
-  spread: 0,
-  scope: null,
-  setMode: (mode) => set({ mode, message: null }),
-  setSpread: (spread) => set({ spread }),
-  setScope: (scope) => set({ scope }),
-  select: (selected) => set({ selected }),
-  setFitted: (id, on) =>
-    set((s) => {
-      const fitted = new Set(s.fitted)
+export const useBike = create<State>((set, get) => {
+  const change = (fitted: Fitted, history: Fitted[]) => {
+    const s = get()
+    const more = fitted.size > s.fitted.size
+    // Following a hint may mean a step the other way. That doesn't change the plan.
+    const asHinted = s.hinted !== null && fitted.has(s.hinted.id) === s.hinted.on
+    const goalMet = s.goal !== null && fitted.has(s.goal.id) === s.goal.on
+    const done = fitted.size === PART_IDS.length
+    let guide = s.guide
+    if (guide?.step === 'pull' && !more) {
+      guide = { step: 'refit', target: PART_IDS.find((id) => s.fitted.has(id) && !fitted.has(id)) ?? null }
+    } else if (guide?.step === 'refit' && more) guide = { step: 'end', target: null }
+    set({
+      fitted, history, guide, hinted: null,
+      goal: goalMet ? null : s.goal,
+      aim: done ? 'apart' : fitted.size === 1 ? 'together' : asHinted ? s.aim : more ? 'together' : 'apart',
+      message: done && more && !guide && s.fitted.size < PART_IDS.length - 1
+        ? { text: 'All 39 pieces are back on.', tone: 'good', parts: [], key: ++key } : null,
+    })
+  }
+
+  const startPull = (): Partial<State> => {
+    const { fitted } = get()
+    const step = whyBlocked('right-pedal', fitted) === null && fitted.has('right-pedal')
+      ? { id: 'right-pedal' as const, on: false } : nextStep('apart', fitted) ?? nextStep('together', fitted)!
+    return {
+      mode: 'workshop', selected: step.id, message: null,
+      guide: { step: step.on ? 'refit' : 'pull', target: step.id },
+    }
+  }
+
+  return {
+    fitted: saved?.fitted ?? new Set(PART_IDS),
+    history: [],
+    selected: null,
+    message: null,
+    mode: saved?.mode ?? 'explore',
+    spread: 0,
+    scope: null,
+    aim: 'apart',
+    hinted: null,
+    goal: null,
+    guide: saved?.guided ? null : { step: 'turn', target: null },
+    guided: saved?.guided ?? false,
+
+    setMode: (mode) => {
+      const { guide } = get()
+      if (mode === get().mode) return
+      // Going to the workshop early just moves the guide along. Leaving it ends it.
+      if (guide && mode === 'workshop') return set(startPull())
+      set({ mode, message: null, goal: null, hinted: null })
+      if (guide && guide.step !== 'turn') get().endGuide()
+    },
+    setSpread: (spread) => set({ spread }),
+    setScope: (scope) => set({ scope }),
+    select: (selected) => {
+      const s = get()
+      set({
+        selected,
+        ...(selected !== s.selected && { goal: null, hinted: null }),
+        ...(selected && s.guide && (s.guide.step === 'tap' || s.guide.step === 'turn') && s.mode === 'explore' && { guide: { step: 'tapped' as const, target: null } }),
+      })
+    },
+    commit: (fitted) => {
+      const s = get()
+      if (fitted.size === s.fitted.size && [...fitted].every((id) => s.fitted.has(id))) return
+      change(fitted, [...s.history.slice(-99), s.fitted])
+    },
+    setFitted: (id, on) => {
+      const fitted = new Set(get().fitted)
       if (on) fitted.add(id)
       else fitted.delete(id)
-      return { fitted, message: null }
-    }),
-  say: (text, blockers = []) => set({ message: { text, blockers, key: ++key } }),
-  hush: () => set({ message: null }),
-}))
+      get().commit(fitted)
+    },
+    undo: () => {
+      const { history } = get()
+      const before = history.at(-1)
+      if (!before) return null
+      change(before, history.slice(0, -1))
+      return before
+    },
+    hint: () => {
+      const s = get()
+      const stuck = s.selected && s.selected !== 'frame' && whyBlocked(s.selected, s.fitted) !== null
+      const goal = s.goal ?? (stuck ? { id: s.selected!, on: !s.fitted.has(s.selected!) } : null)
+      const step = goal ? stepTowards(goal, s.fitted) : nextStep(s.aim, s.fitted)
+      if (!step) return
+      set({
+        goal, hinted: step, selected: step.id,
+        message: { text: hintText(step, goal), tone: 'hint', parts: [step.id], key: ++key },
+      })
+    },
+    say: (text, parts = []) => set({ message: { text, tone: 'stop', parts, key: ++key } }),
+    hush: () => set({ message: null }),
+
+    startGuide: () => set({ guide: { step: 'turn', target: null }, mode: 'explore', selected: null, message: null, spread: 0 }),
+    guideNext: () => {
+      const step = get().guide?.step
+      if (step === 'turn') set({ guide: { step: 'tap', target: null } })
+      else if (step === 'tap' || step === 'tapped') set(startPull())
+      else get().endGuide()
+    },
+    endGuide: () => set({ guide: null, guided: true }),
+    turned: () => { if (get().guide?.step === 'turn') get().guideNext() },
+  }
+})
+
+useBike.subscribe((s, was) => {
+  if (s.fitted !== was.fitted || s.mode !== was.mode || s.guided !== was.guided) save(s)
+})

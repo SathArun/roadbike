@@ -123,6 +123,7 @@ export class Gestures {
     this.fingers.delete(e.pointerId)
     const m = this.mode
     if (m.is === 'pending') useBike.getState().select(m.hit)
+    else if (m.is === 'orbit') useBike.getState().turned()
     else if (m.is === 'slide') this.putDown()
     else if (m.is === 'free') this.drop(m)
     this.afterLift()

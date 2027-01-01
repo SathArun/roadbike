@@ -27,17 +27,33 @@ h1 { margin: 0; font-size: 20px; line-height: 1.05; font-weight: 800; font-stret
 .modes button { padding: 0 12px }
 .modes [aria-pressed=true] { background: var(--ink); color: #fff }
 
-.view {
-  grid-area: 1 / 1; align-self: end; z-index: 1; pointer-events: none; display: flex; justify-content: space-between;
+/* Holds one of: a message, the guide, or the corner buttons. */
+.low {
+  grid-area: 1 / 1; align-self: end; z-index: 1; pointer-events: none; display: grid;
   padding: 0 calc(var(--gap) + env(safe-area-inset-right, 0px)) 10px calc(var(--gap) + env(safe-area-inset-left, 0px));
 }
-.view button { pointer-events: auto }
+.view { display: flex; gap: 8px }
+.view span { flex: 1 }
+.view button, .guide button { pointer-events: auto }
+#guide { width: 44px; padding: 0; font-weight: 800 }
 
-.message { grid-area: 1 / 1; align-self: end; justify-self: center; margin: 0 16px 62px; z-index: 2; pointer-events: none }
+.message { justify-self: center; margin: 0 }
 .message span {
-  display: block; background: var(--red); color: #fff; font-weight: 600; padding: 10px 16px; border-radius: 8px;
+  display: block; color: #fff; font-weight: 600; padding: 10px 16px; border-radius: 8px; background: var(--red);
   animation: pop .18s ease-out;
 }
+.message .hint { background: var(--blue) }
+.message .good { background: var(--ink) }
+
+.guide {
+  justify-self: center; width: min(100%, 440px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  background: var(--ink); color: #fff; border-radius: 8px; padding: 10px 8px 4px 16px;
+}
+.guide p { margin: 0; flex: 1 0 100%; font-weight: 600; line-height: 1.3; padding-right: 8px }
+.guide span { flex: 1; font-size: 14px }
+.guide button { background: none; color: #fff }
+.guide button.next { background: var(--yellow); color: var(--ink) }
+.guide button:focus-visible { outline-color: #fff }
 @keyframes pop { from { transform: translateY(8px); opacity: 0 } }
 
 .panel {
@@ -84,9 +100,10 @@ button.main { background: var(--blue); color: #fff }
 .chips button { flex: none; background: var(--yellow) }
 .chips p { margin: 0; font-size: 15px }
 .chips [aria-pressed=true] { background: var(--ink); color: #fff }
-.foot { display: flex; align-items: center; gap: 16px; font-size: 15px }
-.foot span { flex: 1; white-space: nowrap }
+.foot { display: flex; align-items: center; gap: 12px; font-size: 15px }
+.foot span { flex: 1 }
 .foot button { padding: 0; background: none; color: var(--blue) }
+.foot .pill { background: #ecedf0; color: var(--ink); padding: 0 14px }
 .foot button:disabled { color: inherit }
 
 .finder {
@@ -106,7 +123,8 @@ button.main { background: var(--blue); color: #fff }
 @media (max-width: 360px) {
   h1 { font-size: 16px }
   .modes button, .view button { padding: 0 10px; font-size: 15px }
-  .foot { gap: 12px }
+  .foot { gap: 8px; font-size: 14px }
+  .foot .pill { padding: 0 9px }
 }
 /* Side by side on laptops, tablets and phones held sideways. */
 @media (min-width: 820px), (orientation: landscape) and (max-height: 520px) {
@@ -128,6 +146,8 @@ button.main { background: var(--blue); color: #fff }
   .spread input { order: 1; flex: 1 0 100%; height: 32px }
   .spread button { margin-left: auto }
   h1, h2 { font-size: 19px }
-  .foot { gap: 10px; font-size: 14px }
+  .foot { flex-wrap: wrap; gap: 0 16px }
+  .foot span { flex: 1 0 100%; order: 1 }
+  .foot :not(.pill, span) { order: 2 }
 }
 @media (prefers-reduced-motion: reduce) { .message span { animation: none } }

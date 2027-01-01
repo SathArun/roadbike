@@ -55,6 +55,7 @@ async function play(name, device) {
     else await page.mouse.up()
   }
   /** Screen point of a part, offset in the part's own axes. */
+  const off = (p, dx, dy) => ({ x: p.x + dx, y: p.y + dy })
   const at = (id, local = [0, 0, 0]) => page.evaluate(([id, l]) => {
     const { rig, g } = window.__bike
     const b = rig.body(id)
@@ -82,13 +83,34 @@ async function play(name, device) {
     }
     if (!hold) { await send('touchEnd', []); await still() }
   }
-  const off = (p, dx, dy) => ({ x: p.x + dx, y: p.y + dy })
   const away = touch ? 90 : 170
   const rim = [0.19, 0.258, 0] // on the tyre, which should pull the whole wheel
 
   try {
   await still()
   await shot('1-start')
+
+  // --- First-visit guide, done by hand ---
+  const step = () => page.evaluate(() => window.__bike.store.getState().guide?.step ?? null)
+  const stage = await page.locator('canvas').boundingBox()
+  const open = { x: stage.x + stage.width * 0.5, y: stage.y + stage.height * 0.3 }
+  await drag(open, off(open, 60, 0))
+  assert.equal(await step(), 'tap', `${name}: guide after turning`)
+  const t0 = await at('front-tyre', rim)
+  await send('touchStart', [t0]); await send('touchEnd', [])
+  await page.waitForFunction(() => window.__bike.store.getState().guide?.step === 'tapped')
+  await page.click('.guide .next'); await still()
+  await shot('0-guide')
+  const p0 = await at('right-pedal', [0, 0, 0.05])
+  await drag(p0, off(p0, 0, -away))
+  assert.equal(await step(), 'refit', `${name}: guide after pulling`)
+  const p1 = await at('right-pedal', [0, 0, 0.05]), p2 = await at('right-pedal'), p3 = await mountAt('right-pedal')
+  await drag(p1, off(p3, p1.x - p2.x, p1.y - p2.y), { steps: 10 })
+  assert.equal(await step(), 'end', `${name}: guide after refitting`)
+  await page.click('.guide .next')
+  assert.equal(await step(), null)
+  await page.click('#explore'); await still()
+  await page.click('#view'); await still()
 
   // --- Explore ---
   assert.ok((await page.locator('canvas').boundingBox()).height > 150, `${name}: picture too small`)
@@ -122,11 +144,17 @@ async function play(name, device) {
   // The page itself must not scroll sideways, and controls must be finger sized.
   const layout = await page.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
+    clash: (() => {
+      const r = [...document.querySelectorAll('.foot button')].map((b) => b.getBoundingClientRect())
+      const edge = document.querySelector('.panel').getBoundingClientRect().right
+      return r.some((a, i) => a.right > edge || r.slice(i + 1).some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))
+    })(),
     spill: [...document.querySelectorAll('header button, .main')].some((b) => b.scrollWidth > b.clientWidth),
     small: [...document.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 44).length,
     footBottom: document.querySelector('.panel').getBoundingClientRect().bottom - innerHeight,
   }))
   assert.ok(layout.wide <= 0, `${name}: page scrolls sideways`)
+  assert.ok(!layout.clash, `${name}: buttons overlap`)
   assert.ok(!layout.spill, `${name}: text spills out of a button`)
   assert.equal(layout.small, 0, `${name}: button under 44px`)
   assert.ok(layout.footBottom <= 0, `${name}: controls cut off by ${layout.footBottom}px`)
@@ -259,6 +287,20 @@ async function play(name, device) {
   await shot('7-find')
   await page.click('#act')
   assert.equal(await message(), 'Put the cassette back first.')
+  // Undo brings the whole strip back at once. Then strip again and reload the page.
+  await page.click('#undo'); await still()
+  assert.ok(await on('chain') && !(await on('saddle')), `${name}: undo`)
+  await page.click('#hint'); await still()
+  await shot('8-hint')
+  assert.match(await message(), /^Next, (take|put) the .*\.$/)
+  const before2 = await page.evaluate(() => [...window.__bike.store.getState().fitted].sort().join())
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => window.__bike?.rig.objects.size === 39)
+  await still()
+  assert.equal(await page.evaluate(() => [...window.__bike.store.getState().fitted].sort().join()), before2, `${name}: progress lost on reload`)
+  assert.equal(await step(), null, `${name}: guide came back`)
+  assert.ok(await page.evaluate(() => window.__bike.rig.body('saddle').mode === 'free' && window.__bike.store.getState().mode === 'workshop'))
+  await shot('9-reloaded')
   await page.click('#rebuild'); await still()
   assert.equal(await page.evaluate(() => window.__bike.store.getState().fitted.size), 39)
   const drift = await page.evaluate(() => Math.max(...[...window.__bike.rig.bodies].map(([id, b]) => b.pos.distanceTo(window.__bike.rig.mountPose(id).pos))))
