@@ -9,7 +9,9 @@ import { Guide } from './Guide'
 import { Finder } from './Finder'
 import { SHOWS, ShowPanel } from './ShowPanel'
 import { toHeading } from './focus'
+import { JobPanel } from './JobPanel'
 import { Labels } from './Labels'
+import { jobSide } from '../job'
 import { ToolIcon } from './ToolIcon'
 
 function hasWebGL() {
@@ -93,6 +95,7 @@ function ExplorePanel() {
   const part = PARTS[selected]
   const c = card(part.card)
   const working = showFor(selected)
+  const side = jobSide(selected)
   return (
     <>
       <Spread />
@@ -110,6 +113,7 @@ function ExplorePanel() {
         <h3>How it comes off</h3><p>{c.off}</p>
         <div className="tool"><ToolIcon tool={c.tool.icon} /><p>{c.tool.name}</p></div>
         {c.care && <div className="care"><h3>Take care</h3><p>{c.care}</p></div>}
+        {side && <p><button id="card-job" className="main" onClick={() => actions.startJob(side)}>Learn to fix a puncture</button></p>}
         {part.travelsWith && <button className="main" onClick={() => setMode('workshop')}>Try it in the workshop</button>}
       </div>
     </>
@@ -117,7 +121,7 @@ function ExplorePanel() {
 }
 
 function WorkshopPanel() {
-  const { fitted, history, selected, select, say, setMode } = useBike()
+  const { fitted, history, selected, select, say, setMode, job } = useBike()
   const off = REMOVABLE.filter((id) => !fitted.has(id))
   const part = selected && PARTS[selected]
   const isOn = selected !== null && fitted.has(selected)
@@ -138,6 +142,7 @@ function WorkshopPanel() {
     else actions.fit(selected)
   }
 
+  if (job) return <JobPanel job={job} />
   return (
     <>
       <div className="card">
@@ -153,7 +158,8 @@ function WorkshopPanel() {
         ) : (
           <>
             <h2>Pull the bike apart</h2>
-            <p>Drag a part to pull it off, then drag it back to refit it. Some parts are blocked until others come off. Try a pedal, or the red axle in the front wheel.</p>
+            <p>Drag a part off, then drag it back. Some are blocked until others come off. Or learn a real repair:</p>
+            <div className="do"><button id="job" className="main" onClick={() => actions.startJob(null)}>Fix a puncture</button></div>
           </>
         )}
       </div>
@@ -220,8 +226,8 @@ export function App() {
   }, [])
   const pick = (id: PartId) => { select(id); actions.find(id); setTimeout(() => toHeading(true)) }
   // When the button someone pressed goes away, carry on from the new heading.
-  const { selected, show, fitted, spoken } = useBike()
-  useEffect(() => { toHeading() }, [mode, selected, show, fitted, guide])
+  const { selected, show, fitted, spoken, job } = useBike()
+  useEffect(() => { toHeading() }, [mode, selected, show, fitted, guide, job])
   return (
     <main className={closeUp ? `${mode} close-up` : mode}>
       <div

@@ -61,14 +61,14 @@ describe('saving', () => {
     for (let i = 0; i < 100; i++) {
       const fitted = muddle()
       expect(isPossible(fitted)).toBe(true)
-      expect(parse(format({ fitted, mode: 'workshop', guided: true, sound: true }))).toEqual({ fitted, mode: 'workshop', guided: true, sound: true })
+      expect(parse(format({ fitted, mode: 'workshop', guided: true, sound: true, job: null }))).toEqual({ fitted, mode: 'workshop', guided: true, sound: true, job: null })
     }
   })
 
   it('starts with a whole bike if the save is damaged, old or impossible', () => {
     for (const bad of [null, '', '{', 'null', '[]', '{"v":0,"off":[]}', '{"v":1}']) expect(parse(bad)).toBeNull()
     for (const off of [['nonsense'], ['frame'], ['fork'], [null], ['bottom-bracket']]) {
-      expect(parse(JSON.stringify({ v: 1, off, mode: 'workshop', guided: true }))).toEqual({ fitted: all(), mode: 'workshop', guided: true, sound: false })
+      expect(parse(JSON.stringify({ v: 1, off, mode: 'workshop', guided: true }))).toEqual({ fitted: all(), mode: 'workshop', guided: true, sound: false, job: null })
     }
   })
 })

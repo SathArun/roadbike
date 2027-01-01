@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { BB, FRONT_AXLE, LIFT, REAR_AXLE, SEAT_UP } from '../geometry'
 import { PARTS, PART_IDS, type PartId } from '../parts'
+import { bubbling, stage, type Side } from '../job'
 import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
@@ -10,6 +11,7 @@ import { Gestures } from './gestures'
 import { liveChain, quickLinkAt } from './chain'
 import { hoses, model, slackChain } from './models'
 import { BITE, LIT } from './motion'
+import { Repair, spotOnFloor } from './repair'
 import { Quality, levelsFor } from './quality'
 import { play, rub } from '../sound'
 import { placeLabels } from './labels'
@@ -20,6 +22,8 @@ import { COLOURS, type Solid } from './shapes'
 export const rig = new Rig()
 rig.restore(useBike.getState().fitted, useBike.getState().mode === 'explore')
 rig.heard = play
+const repair = new Repair()
+const jobStage = () => { const { job, fitted } = useBike.getState(); return job && stage(job, fitted) }
 let gestures: Gestures | null = null
 let cam: CameraRig | null = null
 let wake = () => {}
@@ -101,8 +105,36 @@ export const actions = {
   wiggle(id: PartId) { rig.wiggle(id); wake() },
   resetView() {
     if (useBike.getState().show) return actions.watch()
+    if (actions.watchJob()) return
     cam?.home(everything())
     wake()
+  },
+  startJob(side: Side | null) {
+    gestures?.cancelAll()
+    useBike.getState().startJob(side)
+    if (side && useBike.getState().fitted.size < PART_IDS.length) actions.rebuild()
+    else actions.resetView()
+  },
+  /** Point the camera at a repair step that isn't about moving a part. False if there is none. */
+  watchJob(now = false) {
+    const { job, mode } = useBike.getState()
+    const at = jobStage()
+    if (!cam || !job?.side || !at || mode !== 'workshop') return false
+    const id = (what: string) => `${job.side}-${what}` as PartId
+    const near = (part: PartId, r: number) => {
+      const p = spotOnFloor(part, job.hole)
+      return corners(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(r, 0.02, r)))
+    }
+    cam.bottom = 60
+    if (at.kind === 'find') cam.watch(finalCorners(id('tube')), 0, 1.15, now)
+    else if (at.kind === 'thorn') cam.watch(near(id('tyre'), 0.24), 0, 1.3, now)
+    else if (at.kind === 'fix') cam.watch(near(id('tube'), 0.2), 0, 1.1, now)
+    else if (at.kind === 'pump' && !useBike.getState().fitted.has(id('wheel'))) {
+      const [x, z] = PARTS[id('wheel')].floor.at
+      cam.watch([...finalCorners(id('wheel')), new THREE.Vector3(x, 0.5, z - 0.49), new THREE.Vector3(x, 0, z - 0.53)], 0.5, 0.62, now)
+    } else return false
+    wake()
+    return true
   },
   /** Point the camera at what the demo is about. */
   watch(now = false) {
@@ -167,6 +199,8 @@ function PartModel({ id }: { id: PartId }) {
           <Solids of={solids.filter((s) => s.piece === name)} />
         </group>
       ))}
+      {(id === 'front-tube' || id === 'rear-tube') && <primitive object={repair.tube[id === 'front-tube' ? 'front' : 'rear'].group} />}
+      {(id === 'front-tyre' || id === 'rear-tyre') && <primitive object={repair.tyre[id === 'front-tyre' ? 'front' : 'rear'].group} />}
       {id === 'seat-clamp' && <primitive object={KEY} />}
       {id === 'front-caliper' && FLUID.map(({ side, mesh }) => <primitive key={side} object={mesh} />)}
       {/* Invisible disc, so a finger between the spokes still takes hold of the wheel. */}
@@ -258,6 +292,7 @@ function Bike() {
   useEffect(() => {
     view.resize(size.width, size.height)
     if (useBike.getState().show) actions.watch(true)
+    else if (actions.watchJob(true)) { /* done */ }
     else if (view.untouched) view.home(everything(), true)
     invalidate()
   }, [view, size, invalidate])
@@ -297,6 +332,24 @@ function Bike() {
     else if (shown.current) actions.resetView()
     shown.current = show !== null
   }, [show, look])
+
+  // Follow the repair from step to step, and stand back again afterwards.
+  const job = useBike((s) => s.job)
+  const jobKind = useBike((s) => (s.job && s.mode === 'workshop' ? stage(s.job, s.fitted).kind : null))
+  const before = useRef<typeof jobKind>(null)
+  useEffect(() => {
+    const was = before.current
+    before.current = jobKind
+    const look = () => {
+      if (!actions.watchJob() && mode === 'workshop' && was && ['find', 'thorn', 'fix', 'pump'].includes(was)) actions.resetView()
+    }
+    // Long enough to see the thorn come out, or the patch go on.
+    const wait = was === 'thorn' && jobKind === 'fix' ? 700 : was === 'fix' && jobKind === 'move' ? 1300 : 0
+    if (!wait) return look()
+    const t = setTimeout(look, wait)
+    return () => clearTimeout(t)
+  }, [jobKind, mode])
+  useEffect(() => { invalidate() }, [job, invalidate])
 
   // Explore fades everything but the chosen part. The workshop lights it up, along
   // with anything in its way.
@@ -368,6 +421,9 @@ function Bike() {
     if (still) still.visible = !rig.motion.active
     LIVE.group.visible = rig.motion.active
 
+    const mending = useBike.getState().job, at = jobStage()
+    repair.update(mending, at, rig, dt, clock.elapsedTime)
+
     const loosened = rig.undone.seatpost
     KEY.visible = loosened > 0 && loosened < 1
     KEY.rotation.z = loosened * Math.PI * 2.5
@@ -385,7 +441,8 @@ function Bike() {
     const clicks = Math.floor(((angle.wheel - angle.cassette) / (Math.PI * 2)) * 24)
     if (rig.motion.active && clicks > turnedBy.current && speed.wheel > speed.cassette) play('tick')
     turnedBy.current = clicks
-    rub(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3))
+    // Brake pads rubbing, or air getting out.
+    rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), mending && at?.kind === 'find' ? bubbling(mending) * 0.7 : 0))
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
     const { show: showing, look: looking } = useBike.getState()
     for (const { side, mesh } of FLUID) {
@@ -430,21 +487,23 @@ function Bike() {
     }
 
     const now = useBike.getState()
-    const told = now.message?.parts ?? (now.guide?.target ? [now.guide.target] : [])
+    const next = now.mode === 'workshop' && at?.kind === 'move' ? at.part : now.guide?.target
+    const told = now.message?.parts ?? (next ? [next] : [])
     // A part in your hand needs no pointing out.
-    const circled = told.filter((id) => id !== rig.held)
+    const circled = told.filter((id) => id !== rig.held).map((id) => rig.bounds(id).getCenter(new THREE.Vector3()))
+    if (now.mode === 'workshop' && at?.kind === 'thorn' && mending?.side) circled.push(repair.thornAt(mending.side, mending.hole, rig))
     RINGS.forEach((ring, i) => {
-      const id = circled[i]
-      ring.visible = id !== undefined
-      if (!id) return
+      const spot = circled[i]
+      ring.visible = spot !== undefined
+      if (!spot) return
       ring.material.color.set(now.message?.tone === 'stop' ? '#e3262e' : '#1f45c8')
-      rig.bounds(id).getCenter(ring.position)
+      ring.position.copy(spot)
       const pulse = rig.calm ? 1 : 1 + 0.16 * Math.sin(clock.elapsedTime * 7)
       ring.quaternion.copy(camera.quaternion)
       // About 24 px across at any zoom.
       ring.scale.setScalar(pulse * 24 * (camera.position.distanceTo(ring.position) * 0.536) / size.height)
     })
-    const more = rig.busy || view.busy || (circled.length > 0 && !rig.calm)
+    const more = rig.busy || repair.busy || view.busy || (circled.length > 0 && !rig.calm)
     drawn.current = more ? time : null
     if (more) invalidate()
   })
@@ -453,6 +512,7 @@ function Bike() {
     <>
       {RINGS.map((ring, i) => <primitive key={i} object={ring} />)}
       {PART_IDS.map((id) => <PartModel key={id} id={id} />)}
+      <primitive object={repair.pump.group} />
       {HOSES.map(({ solids }, i) => (
         <group key={i} position-y={LIFT} ref={(o) => { hoseRefs.current[i] = o }}><Solids of={solids} /></group>
       ))}

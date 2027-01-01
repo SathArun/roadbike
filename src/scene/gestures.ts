@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { PARTS, REMOVABLE, type PartId } from '../parts'
 import { dragTarget, whyBlocked } from '../rules'
+import { stage } from '../job'
 import { useBike } from '../store'
+import { THORN_R, aroundTube, spotOnFloor } from './repair'
 import type { CameraRig } from './camera'
 import type { Rig } from './rig'
 
@@ -20,6 +22,8 @@ type Mode =
   | { is: 'pending'; id: number; start: P; hit: Hit; touch: boolean }
   | { is: 'orbit'; id: number; last: P }
   | { is: 'pinch'; last: { mid: P; gap: number } }
+  /** Feeling round a loose tube for the hole. */
+  | { is: 'search'; id: number }
   /** Pulling a fitted part along its path. */
   | { is: 'slide'; id: number; part: PartId; start: P; need: number; grab: P }
   /** Part follows the finger. */
@@ -86,6 +90,11 @@ export class Gestures {
     this.fingers.set(e.pointerId, p)
     try { this.el.setPointerCapture(e.pointerId) } catch { /* already gone */ }
     if (this.fingers.size === 1) {
+      if (this.feel(p, true)) {
+        this.mode = { is: 'search', id: e.pointerId }
+        this.wake()
+        return
+      }
       const touch = e.pointerType !== 'mouse'
       this.mode = { is: 'pending', id: e.pointerId, start: p, hit: this.pick(p, touch), touch }
     } else if (this.fingers.size === 2) {
@@ -107,6 +116,7 @@ export class Gestures {
       m.last = now
     } else if ('id' in m && m.id === e.pointerId) {
       if (m.is === 'pending' && Math.hypot(p.x - m.start.x, p.y - m.start.y) >= TAP) this.begin(m, p)
+      else if (m.is === 'search') this.feel(p, false)
       else if (m.is === 'orbit') {
         this.cam.rotate(p.x - m.last.x, p.y - m.last.y, Math.min(this.el.clientWidth, this.el.clientHeight))
         m.last = p
@@ -123,7 +133,7 @@ export class Gestures {
     this.fingers.delete(e.pointerId)
     const m = this.mode
     // Tapping parts is for reading about them, not for stopping a demo by accident.
-    if (m.is === 'pending') { if (!useBike.getState().show) useBike.getState().select(m.hit) }
+    if (m.is === 'pending') { if (!this.pullThorn(m.start) && !useBike.getState().show) useBike.getState().select(m.hit) }
     else if (m.is === 'orbit') useBike.getState().turned()
     else if (m.is === 'slide') this.putDown()
     else if (m.is === 'free') this.drop(m)
@@ -156,6 +166,36 @@ export class Gestures {
     e.preventDefault()
     this.cam.zoomBy(Math.exp(-clamp(e.deltaY, -120, 120) * 0.0022))
     this.wake()
+  }
+
+  // --- mending a puncture -------------------------------------------------
+
+  private repairing() {
+    const { job, fitted, mode } = useBike.getState()
+    return job?.side && mode === 'workshop' ? { side: job.side, hole: job.hole, kind: stage(job, fitted).kind } : null
+  }
+
+  /** Move the sponge to the finger. To begin with, the finger has to be on the tube. */
+  private feel(p: P, begin: boolean) {
+    const r = this.repairing()
+    if (r?.kind !== 'find') return false
+    const ndc = new THREE.Vector2((p.x / this.el.clientWidth) * 2 - 1, 1 - (p.y / this.el.clientHeight) * 2)
+    this.ray.setFromCamera(ndc, this.cam.camera)
+    const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.01), new THREE.Vector3())
+    if (!at) return false
+    const { angle, off } = aroundTube(r.side, at)
+    if (begin && off / this.perPx(this.toScreen(at).depth) > 30) return false
+    useBike.getState().repair({ search: angle })
+    return true
+  }
+
+  private pullThorn(p: P) {
+    const r = this.repairing()
+    if (r?.kind !== 'thorn') return false
+    const s = this.toScreen(spotOnFloor(`${r.side}-tyre`, r.hole, THORN_R))
+    if (Math.hypot(s.x - p.x, s.y - p.y) > 48) return false
+    useBike.getState().repair({ thornOut: true })
+    return true
   }
 
   // --- dragging parts -----------------------------------------------------

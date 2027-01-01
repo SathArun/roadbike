@@ -1,7 +1,8 @@
+import { stage } from './job'
 import { useBike } from './store'
 
 /** Workshop sounds, made on the spot so there is nothing to download. Off until asked for. */
-type Name = 'off' | 'floor' | 'on' | 'blocked' | 'done' | 'tick' | 'shift'
+type Name = 'off' | 'floor' | 'on' | 'blocked' | 'done' | 'tick' | 'shift' | 'pump'
 
 let ctx: AudioContext | null = null
 let noise: AudioBuffer | null = null
@@ -57,6 +58,7 @@ const SOUNDS: Record<Name, () => void> = {
   blocked: () => { knock(150, 120, 0.09, 0.3, 'triangle'); knock(140, 110, 0.1, 0.3, 'triangle', 0.11) },
   done: () => [523, 659, 784].forEach((f, i) => knock(f, f * 0.995, 0.4, 0.14, 'triangle', i * 0.11)),
   tick: () => hiss(4200, 0.014, 0.2),
+  pump: () => { hiss(700, 0.32, 0.3); knock(120, 90, 0.1, 0.12) },
   shift: () => { hiss(3000, 0.05, 0.3); knock(700, 420, 0.05, 0.07, 'square') },
 }
 
@@ -96,6 +98,12 @@ export function listen() {
     if (s.sound && !was.sound) { ready(); setTimeout(() => play('on'), 60) }
     if (!s.sound && was.sound) rub(0)
     if (s.message && s.message !== was.message && s.message.tone !== 'hint') play(s.message.tone === 'stop' ? 'blocked' : 'done')
+    if (s.job && was.job) {
+      if (s.job.bar > was.job.bar) play('pump')
+      if (s.job.thornOut && !was.job.thornOut) play('off')
+      if ((s.job.found && !was.job.found) || (s.job.fixed && !was.job.fixed)) play('on')
+      if (s.fitted !== was.fitted && stage(s.job, s.fitted).kind === 'done') setTimeout(() => play('done'), 700)
+    }
     if (s.show === 'gears' && (s.cog !== was.cog || s.ring !== was.ring) && was.show) play('shift')
   })
 }

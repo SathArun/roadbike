@@ -80,3 +80,9 @@ drawn about eight times its real size.
 by keyboard, and sound. Found and fixed: demo text that couldn't be scrolled by keyboard.
 One rule is replaced by a direct check, because axe counts buttons behind an open dialog.
 Not done: trying it with a real screen reader such as VoiceOver or TalkBack.
+
+# Maintenance job: fixing a puncture
+- 12 steps, front or back wheel. Started from the workshop or a tyre's or tube's card.
+- Hole position is random each time, kept away from the valve. Progress is saved.
+- Simplified: the tyre comes right off (the text says one side is enough on a real bike),
+  and the wheel lies on the floor for pumping.

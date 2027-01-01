@@ -26,6 +26,8 @@ npm run build    # one self-contained file: dist/index.html
 | `src/cards.ts` | The text on the part cards |
 | `src/rules.ts` | What can move, and why not |
 | `src/hints.ts` | What to do next |
+| `src/job.ts` | The puncture repair: what to do next, worked out from the bike |
+| `src/scene/repair.ts` | Bubbles, thorn, patch and pump |
 | `src/save.ts` | Saved progress |
 | `src/sound.ts` | Sounds, made in the browser |
 | `src/scene/quality.ts` | Lowers picture quality on slow devices |

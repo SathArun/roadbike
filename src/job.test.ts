@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { FULL, bubbling, newJob, onSpot, readJob, stage, type Side } from './job'
+import { PART_IDS, type PartId } from './parts'
+import { whyBlocked } from './rules'
+import { format, parse } from './save'
+import { useBike } from './store'
+
+const s = () => useBike.getState()
+const now = () => stage(s().job!, s().fitted)
+/** Do whatever the job asks for next. */
+function follow() {
+  const at = now()
+  if (at.kind === 'move') {
+    expect(whyBlocked(at.part, s().fitted)).toBeNull()
+    s().setFitted(at.part, at.on)
+  } else if (at.kind === 'find') s().repair({ found: true })
+  else if (at.kind === 'thorn') s().repair({ thornOut: true })
+  else if (at.kind === 'fix') s().repair({ fixed: 'patch' })
+  else if (at.kind === 'pump') s().repair({ bar: s().job!.bar + 1 })
+  return at
+}
+
+describe('puncture job', () => {
+  beforeEach(() => useBike.setState({ ...useBike.getInitialState(), fitted: new Set(PART_IDS), guide: null, mode: 'workshop' }))
+
+  for (const side of ['front', 'rear'] as Side[]) {
+    it(`goes through every step in order, ${side}`, () => {
+      s().startJob(side)
+      const seen: string[] = []
+      for (let i = 0; now().kind !== 'done'; i++) {
+        const at = follow()
+        const text = at.kind === 'move' ? `${at.n} ${at.on ? '+' : '-'}${at.part.split('-')[1]}` : `${at.n} ${at.kind}`
+        if (seen.at(-1) !== text) seen.push(text)
+        expect(i).toBeLessThan(30)
+      }
+      expect(seen).toEqual(['1 -axle', '2 -wheel', '3 -tyre', '4 -tube', '5 find', '6 thorn', '7 fix', '8 +tube', '9 +tyre', '10 pump', '11 +wheel', '12 +axle'])
+      expect(s().fitted.size).toBe(PART_IDS.length)
+    })
+  }
+
+  it('still finishes when people undo and wander off', () => {
+    for (let run = 0; run < 40; run++) {
+      useBike.setState({ fitted: new Set(PART_IDS), history: [] })
+      s().startJob(run % 2 ? 'front' : 'rear')
+      for (let i = 0; i < 40; i++) {
+        const dice = Math.random()
+        if (dice < 0.25) s().undo()
+        else if (dice < 0.6) {
+          const id = PART_IDS[1 + Math.floor(Math.random() * 38)] as PartId
+          if (whyBlocked(id, s().fitted) === null) s().setFitted(id, !s().fitted.has(id))
+        } else if (now().kind !== 'done') follow()
+      }
+      for (let i = 0; now().kind !== 'done'; i++) { follow(); expect(i).toBeLessThan(80) }
+    }
+  })
+
+  it('lets the air out when the tyre comes off again', () => {
+    s().startJob('front')
+    while (now().kind !== 'done') follow()
+    expect(s().job!.bar).toBe(FULL)
+    for (const id of ['front-axle', 'front-wheel', 'front-tyre'] as const) s().setFitted(id, false)
+    expect(s().job!.bar).toBe(0)
+  })
+
+  it('bubbles more the closer you look', () => {
+    for (const random of [0, 0.5, 0.999]) {
+      const job = newJob('front', () => random)
+      expect(bubbling(job)).toBe(0)
+      expect(bubbling({ ...job, search: job.hole - 15 })).toBeLessThan(bubbling({ ...job, search: job.hole + 5 }))
+      expect(onSpot({ ...job, search: job.hole })).toBe(true)
+      expect(onSpot({ ...job, search: job.hole + 10 })).toBe(false)
+      // The valve is at 90 degrees.
+      expect(Math.abs(job.hole - 90)).toBeGreaterThan(30)
+    }
+  })
+
+  it('is saved, and a damaged one is dropped', () => {
+    const job = { ...newJob('rear'), found: true }
+    const base = { fitted: new Set(PART_IDS), mode: 'workshop' as const, guided: true, sound: false }
+    expect(parse(format({ ...base, job }))!.job).toEqual(job)
+    for (const bad of [null, 1, {}, { side: 'middle' }, { side: 'front', hole: 'x' }]) expect(readJob(bad)).toBeNull()
+  })
+})

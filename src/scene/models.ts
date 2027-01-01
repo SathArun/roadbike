@@ -139,11 +139,11 @@ const tyre = (): Solid[] => {
   }))
   return [spin('rubber', [...outer, ...inner, outer[0]], 80), ...SIDES.map((s) => plate('white', label, 0.0008, s * 0.0144))]
 }
-const tube = (): Solid[] => [
+const tube = (): Solid[] => piece('air', [
   { c: 'pink', g: new THREE.TorusGeometry(0.3195, 0.0088, 12, 72) },
   rod('metal', [0, 0.25, 0], [0, 0.313, 0], 0.0032),
   rod('metal', [0, 0.246, 0], [0, 0.253, 0], 0.0022),
-]
+])
 
 function rotor(): Solid[] {
   return [

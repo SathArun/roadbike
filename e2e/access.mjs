@@ -83,8 +83,24 @@ async function audit(name, options) {
   await page.click('#strip')
   await page.click('#hint')
   await check('hint')
+  await page.click('#rebuild')
+  await page.evaluate(() => window.__bike.store.getState().select(null))
+  await page.click('#job')
+  await check('job: choose')
+  await page.click('#job-rear')
+  await check('job: move')
+  const still = () => page.waitForFunction(() => !window.__bike.rig.busy)
+  for (let i = 0; i < 4; i++) { await page.click('#act'); await still() }
+  await check('job: find')
+  await page.evaluate(() => window.__bike.store.getState().repair({ found: true }))
+  await check('job: thorn')
+  await page.click('#thorn')
+  await check('job: fix')
+  await page.click('#new-tube')
+  for (let i = 0; i < 2; i++) { await page.click('#act'); await still() }
+  await check('job: pump')
   assert.deepEqual(problems, [])
-  return 'no problems on 9 screens'
+  return 'no problems on 15 screens'
 }
 
 /** Read about a part, take one off, put it back, and run a demo, without a pointer. */
@@ -136,7 +152,23 @@ async function keyboard() {
   await page.keyboard.press('Escape')
   assert.equal(await state(page, 'show'), null, 'Escape ends the demo')
   await page.waitForFunction(() => document.activeElement !== document.body)
-  return 'whole session by keyboard'
+
+  // And a whole puncture repair.
+  await press('workshop')
+  await press('job'); await press('job-front')
+  for (let i = 0; i < 4; i++) await press('act')
+  await to('search-tube')
+  for (let i = 0; i < 360; i++) {
+    if ((await page.getAttribute('#search-tube', 'aria-valuetext')).startsWith('Lots')) break
+    await page.keyboard.press('ArrowRight')
+  }
+  await page.waitForSelector('#thorn')
+  await press('thorn'); await press('patch')
+  await press('act'); await press('act')
+  for (let i = 0; i < 5; i++) await press('pump')
+  await press('act'); await press('act')
+  await page.waitForFunction(() => document.querySelector('h2').textContent === 'Fixed! Ready to ride')
+  return 'whole session and a repair by keyboard'
 }
 
 async function sound() {

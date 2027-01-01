@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
+import { newJob, type Job, type Side } from './job'
 import { PARTS, PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
@@ -18,6 +19,11 @@ interface Guide { step: GuideStep; target: PartId | null }
 export type Look = 'pads' | 'lever' | 'all'
 
 interface State extends Controls {
+  job: Job | null
+  startJob: (side: Side | null) => void
+  /** Get on with the repair. */
+  repair: (change: Partial<Job>) => void
+  endJob: () => void
   sound: boolean
   setSound: (sound: boolean) => void
   /** What just changed, for screen readers. */
@@ -78,11 +84,14 @@ export const useBike = create<State>((set, get) => {
     if (guide?.step === 'pull' && !more) {
       guide = { step: 'refit', target: PART_IDS.find((id) => s.fitted.has(id) && !fitted.has(id)) ?? null }
     } else if (guide?.step === 'refit' && more) guide = { step: 'end', target: null }
+    // Opening the tyre lets the air out.
+    const open = s.job?.side && !(fitted.has(`${s.job.side}-tyre`) && fitted.has(`${s.job.side}-tube`))
     set({
+      ...(open && s.job!.bar > 0 && { job: { ...s.job!, bar: 0 } }),
       fitted, history, guide, hinted: null, spoken: `${what} ${more ? 'back on' : 'off'}.`,
       goal: goalMet ? null : s.goal,
       aim: done ? 'apart' : fitted.size === 1 ? 'together' : asHinted ? s.aim : more ? 'together' : 'apart',
-      message: done && more && !guide && s.fitted.size < PART_IDS.length - 1
+      message: done && more && !guide && !s.job && s.fitted.size < PART_IDS.length - 1
         ? { text: 'All 39 pieces are back on.', tone: 'good', parts: [], key: ++key } : null,
     })
   }
@@ -110,6 +119,14 @@ export const useBike = create<State>((set, get) => {
     goal: null,
     guide: saved?.guided ? null : { step: 'turn', target: null },
     guided: saved?.guided ?? false,
+    job: saved?.job ?? null,
+    startJob: (side) => {
+      if (get().guide) get().endGuide()
+      get().endShow()
+      set({ job: newJob(side), mode: 'workshop', selected: null, message: null, goal: null, hinted: null })
+    },
+    repair: (change) => set((s) => ({ job: s.job && { ...s.job, ...change } })),
+    endJob: () => set({ job: null, selected: null }),
     sound: saved?.sound ?? false,
     setSound: (sound) => set({ sound }),
     spoken: '',
@@ -184,7 +201,7 @@ export const useBike = create<State>((set, get) => {
     say: (text, parts = []) => set({ message: { text, tone: 'stop', parts, key: ++key } }),
     hush: () => set({ message: null }),
 
-    startGuide: () => set({ guide: { step: 'turn', target: null }, mode: 'explore', selected: null, message: null, spread: 0 }),
+    startGuide: () => set({ job: null, guide: { step: 'turn', target: null }, mode: 'explore', selected: null, message: null, spread: 0 }),
     guideNext: () => {
       const step = get().guide?.step
       if (step === 'turn') set({ guide: { step: 'tap', target: null } })
@@ -197,5 +214,5 @@ export const useBike = create<State>((set, get) => {
 })
 
 useBike.subscribe((s, was) => {
-  if (s.fitted !== was.fitted || s.mode !== was.mode || s.guided !== was.guided || s.sound !== was.sound) save(s)
+  if (s.fitted !== was.fitted || s.mode !== was.mode || s.guided !== was.guided || s.sound !== was.sound || s.job !== was.job) save(s)
 })

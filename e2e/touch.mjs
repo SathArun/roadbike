@@ -391,6 +391,68 @@ async function play(name, device) {
   await page.click('#act')
   assert.equal(await message(), 'Take the rear thru-axle off first.')
 
+  // --- Fixing a puncture, by hand ---
+  await page.click('#rebuild', { timeout: 1000 }).catch(() => {})
+  await still()
+  await page.click('#workshop')
+  await page.evaluate(() => window.__bike.store.getState().select(null))
+  await page.click('#job'); await page.click('#job-front'); await still()
+  const heading = (text) => page.waitForFunction((t) => document.querySelector('h2').textContent === t, text)
+  await heading('Undo the axle')
+  const pull = await at('front-axle')
+  await drag(pull, off(pull, away, 20))
+  await heading('Take the wheel out')
+  for (const next of ['Take the tyre off', 'Pull the tube out', 'Find the hole']) { await page.click('#act'); await heading(next) }
+  await still()
+  // Closing the page half way through loses nothing.
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => window.__bike?.rig.objects.size === 39)
+  await heading('Find the hole'); await still()
+  const job = () => page.evaluate(() => window.__bike.store.getState().job)
+  const spot = (part, angle, r = 0.3195) => page.evaluate(([part, angle, r]) => {
+    const { rig, g } = window.__bike
+    const b = rig.body(part), a = (angle * Math.PI) / 180
+    const s = g.toScreen(b.pos.clone().set(r * Math.cos(a), r * Math.sin(a), 0).applyQuaternion(b.quat).add(b.pos))
+    const c = document.querySelector('canvas').getBoundingClientRect()
+    return { x: s.x + c.left, y: s.y + c.top }
+  }, [part, angle, r])
+  const { hole } = await job()
+  await send('touchStart', [await spot('front-tube', 8)])
+  for (let a = 20; a < hole; a += 12) await send('touchMove', [await spot('front-tube', a)])
+  assert.equal((await job()).found, false, `${name}: found without looking`)
+  await send('touchMove', [await spot('front-tube', hole)])
+  await page.waitForTimeout(200)
+  await shot('e-bubbles')
+  await heading('Find what did it')
+  await send('touchEnd', []); await still()
+  await shot('f-thorn')
+  // Either end of the thorn will do.
+  for (const end of [0.33, 0.352]) {
+    await page.evaluate(() => window.__bike.store.getState().repair({ thornOut: false }))
+    await still()
+    await tap(await spot('front-tyre', hole, end))
+    await heading('Mend the tube')
+    await page.waitForTimeout(100)
+    if (end < 0.34) { await page.evaluate(() => window.__bike.store.getState().repair({ thornOut: false })); await page.waitForTimeout(900); await still() }
+  }
+  await page.waitForTimeout(800); await still()
+  await page.click('#patch')
+  await heading('Put the tube back')
+  await page.waitForTimeout(600); await shot('g-patch')
+  await page.waitForTimeout(900); await still()
+  await page.click('#act'); await heading('Put the tyre back'); await still()
+  await page.click('#act'); await heading('Pump it up'); await still()
+  await shot('h-pump')
+  for (let i = 0; i < 5; i++) await page.click('#pump')
+  await heading('Put the wheel back'); await still()
+  await page.click('#act'); await heading('Put the axle back'); await still()
+  await page.click('#act'); await heading('Fixed! Ready to ride'); await still()
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().fitted.size), 39)
+  const fit = await page.evaluate(() => document.querySelector('.panel').getBoundingClientRect().bottom - innerHeight)
+  assert.ok(fit <= 0, `${name}: job panel cut off`)
+  await page.click('#stop-job')
+  await heading('Pull the bike apart')
+
   assert.deepEqual(errors, [], `${name}: console errors`)
   } catch (e) { await shot('FAILED').catch(() => {}); throw e }
   await context.close()

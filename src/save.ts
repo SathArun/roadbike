@@ -1,3 +1,4 @@
+import { readJob, type Job } from './job'
 import { PARTS, PART_IDS, type PartId } from './parts'
 import type { Fitted } from './rules'
 
@@ -11,6 +12,8 @@ export interface Saved {
   /** The first-visit guide has been finished or skipped. */
   guided: boolean
   sound: boolean
+  /** A repair that was under way. */
+  job: Job | null
 }
 
 /** True if the rules could have led to this state. */
@@ -34,14 +37,15 @@ export function parse(text: string | null): Saved | null {
       mode: data.mode === 'workshop' ? 'workshop' : 'explore',
       guided: data.guided === true,
       sound: data.sound === true,
+      job: readJob(data.job),
     }
   } catch {
     return null
   }
 }
 
-export const format = ({ fitted, mode, guided, sound }: Saved) =>
-  JSON.stringify({ v: VERSION, off: PART_IDS.filter((id) => !fitted.has(id)), mode, guided, sound })
+export const format = ({ fitted, mode, guided, sound, job }: Saved) =>
+  JSON.stringify({ v: VERSION, off: PART_IDS.filter((id) => !fitted.has(id)), mode, guided, sound, job })
 
 /** Storage can be missing, full or blocked. The app works without it. */
 export function load(): Saved | null {
