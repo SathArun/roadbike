@@ -122,7 +122,8 @@ export class Gestures {
     this.tick(0)
     this.fingers.delete(e.pointerId)
     const m = this.mode
-    if (m.is === 'pending') useBike.getState().select(m.hit)
+    // Tapping parts is for reading about them, not for stopping a demo by accident.
+    if (m.is === 'pending') { if (!useBike.getState().show) useBike.getState().select(m.hit) }
     else if (m.is === 'orbit') useBike.getState().turned()
     else if (m.is === 'slide') this.putDown()
     else if (m.is === 'free') this.drop(m)

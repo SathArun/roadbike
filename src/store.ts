@@ -3,6 +3,8 @@ import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
 import { PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
+import { COG } from './scene/chain'
+import type { Controls, Show } from './scene/motion'
 
 export type Mode = 'explore' | 'workshop'
 /** `parts` are circled on the bike: in red if they are in the way, in blue for a hint. */
@@ -12,7 +14,11 @@ interface Message { text: string; tone: 'stop' | 'hint' | 'good'; parts: PartId[
 export type GuideStep = 'turn' | 'tap' | 'tapped' | 'pull' | 'refit' | 'end'
 interface Guide { step: GuideStep; target: PartId | null }
 
-interface State {
+/** Brake demo: which end of it to look at. */
+export type Look = 'pads' | 'lever' | 'all'
+
+interface State extends Controls {
+  look: Look
   fitted: Fitted
   /** Earlier states, newest last. */
   history: Fitted[]
@@ -28,6 +34,10 @@ interface State {
   goal: Step | null
   guide: Guide | null
   guided: boolean
+  startShow: (show: Show) => void
+  endShow: () => void
+  /** Work the bike in a demo. */
+  operate: (change: Partial<Controls & { look: Look }>) => void
   setMode: (mode: Mode) => void
   setSpread: (spread: number) => void
   setScope: (scope: GroupId | null) => void
@@ -94,10 +104,30 @@ export const useBike = create<State>((set, get) => {
     goal: null,
     guide: saved?.guided ? null : { step: 'turn', target: null },
     guided: saved?.guided ?? false,
+    show: null,
+    pedalling: false,
+    ring: 1,
+    cog: COG,
+    squeeze: 0,
+    spins: 0,
+    look: 'pads',
+
+    startShow: (show) => {
+      // With reduced motion on, nothing moves until they ask for it.
+      const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (get().guide) get().endGuide()
+      set((s) => ({
+        show, mode: 'explore', spread: 0, scope: null, message: null, ring: 1, cog: COG, squeeze: 0, look: 'pads',
+        pedalling: show !== 'brake' && !calm, spins: show === 'brake' && !calm ? s.spins + 1 : s.spins,
+      }))
+    },
+    endShow: () => set({ show: null, pedalling: false }),
+    operate: (change) => set(change),
 
     setMode: (mode) => {
       const { guide } = get()
       if (mode === get().mode) return
+      get().endShow()
       // Going to the workshop early just moves the guide along. Leaving it ends it.
       if (guide && mode === 'workshop') return set(startPull())
       set({ mode, message: null, goal: null, hinted: null })
@@ -108,7 +138,7 @@ export const useBike = create<State>((set, get) => {
     select: (selected) => {
       const s = get()
       set({
-        selected,
+        selected, show: null, pedalling: false,
         ...(selected !== s.selected && { goal: null, hinted: null }),
         ...(selected && s.guide && (s.guide.step === 'tap' || s.guide.step === 'turn') && s.mode === 'explore' && { guide: { step: 'tapped' as const, target: null } }),
       })

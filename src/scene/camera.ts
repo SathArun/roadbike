@@ -94,6 +94,17 @@ export class CameraRig {
     if (out) this.glide(this.frame(all, this.goal?.az ?? this.az, this.goal?.el ?? this.el))
   }
 
+  /** Show these points from a set angle, as close as they allow. */
+  watch(points: THREE.Vector3[], az: number, el: number, now = false) {
+    this.untouched = false
+    const goal = { az, el, ...this.frame(points, az, el, 0.28) }
+    if (!now) return this.glide(goal)
+    this.goal = null
+    Object.assign(this, { az, el, dist: goal.dist })
+    this.target.copy(goal.target)
+    this.apply()
+  }
+
   /** Show these points without turning. */
   show(points: THREE.Vector3[]) {
     this.untouched = false
@@ -114,7 +125,7 @@ export class CameraRig {
   }
 
   /** The closest view from this angle that holds every point. */
-  private frame(points: THREE.Vector3[], az: number, el: number) {
+  private frame(points: THREE.Vector3[], az: number, el: number, closest = 0.5) {
     const toward = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el))
     const right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az))
     const up = toward.clone().cross(right)
@@ -135,7 +146,7 @@ export class CameraRig {
         l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y)
       }
       target.addScaledVector(right, ((l + r) / 2) * dist).addScaledVector(up, ((b + t) / 2) * dist)
-      dist = clamp(dist * Math.max((r - l) / 2 / tx, (t - b) / 2 / ty), 0.5, 16)
+      dist = clamp(dist * Math.max((r - l) / 2 / tx, (t - b) / 2 / ty), closest, 16)
     }
     return { target, dist }
   }

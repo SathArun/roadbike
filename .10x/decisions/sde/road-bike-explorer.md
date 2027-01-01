@@ -47,3 +47,14 @@ parts, take all apart / put all back. About 140,000 triangles.
 refitting the chain loops between the crank and the chainrings.
 
 **Still to do:** seat clamp and quick-link animations.
+
+# How it works demos
+
+**Built:** Pedalling, Changing gear and Braking, opened from Explore or from a part's
+card. See ADR-002.
+
+- The freehub is real in the model: stop pedalling and the wheel rolls on.
+- With reduced motion set on the device, nothing moves until asked.
+- Tapping a part during a demo does nothing, so a demo can't be closed by accident.
+- The biggest ring with the biggest cog is about 1 mm beyond what the arm can take up.
+- Tyres gained a white label, which also makes turns of the wheel countable.

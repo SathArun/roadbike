@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { BB, LIFT } from '../geometry'
+import { BB, FRONT_AXLE, LIFT, REAR_AXLE } from '../geometry'
 import { PARTS, PART_IDS, type PartId } from '../parts'
 import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
 import { Gestures } from './gestures'
+import { liveChain } from './chain'
 import { hoses, model, slackChain } from './models'
+import { LIT } from './motion'
 import { Rig } from './rig'
 import { COLOURS, type Solid } from './shapes'
 
@@ -77,7 +79,25 @@ export const actions = {
     wake()
   },
   wiggle(id: PartId) { rig.wiggle(id); wake() },
-  resetView() { cam?.home(everything()); wake() },
+  resetView() {
+    if (useBike.getState().show) return actions.watch()
+    cam?.home(everything())
+    wake()
+  },
+  /** Point the camera at what the demo is about. */
+  watch(now = false) {
+    const { show, look } = useBike.getState()
+    if (!cam || !show) return
+    cam.bottom = show === 'brake' && look === 'pads' ? 26 : 60
+    const around = (x: number, y: number, z: number, r: number, deep = 0.02) =>
+      corners(new THREE.Box3(new THREE.Vector3(x - r, y + LIFT - r, z - deep), new THREE.Vector3(x + r, y + LIFT + r, z + deep)))
+    if (show === 'drive') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1], 0, 0.336), ...around(BB[0], BB[1], 0.08, 0.19, 0.06)], 0.3, 0.12, now)
+    else if (show === 'gears') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1] - 0.06, 0.05, 0.115), ...around(BB[0], BB[1], 0.05, 0.11)], -0.62, 0.3, now)
+    else if (look === 'pads') cam.watch(around(FRONT_AXLE[0] - 0.056, FRONT_AXLE[1] + 0.05, -0.043, 0.036), -1.66, 0.62, now)
+    else if (look === 'lever') cam.watch(finalCorners('left-lever'), Math.PI + 0.35, 0.1, now)
+    else cam.watch([...finalCorners('left-lever'), ...finalCorners('front-rotor')], Math.PI + 0.35, 0.15, now)
+    wake()
+  },
   /** Bring a part chosen from a list into view. */
   find(id: PartId) {
     const { mode, fitted } = useBike.getState()
@@ -117,9 +137,15 @@ const Solids = ({ of }: { of: Solid[] }) => of.map(({ g, c }, i) => (
 
 function PartModel({ id }: { id: PartId }) {
   const { solids } = model(id)
+  const moving = [...new Set(solids.flatMap((s) => s.piece ?? []))]
   return (
     <group userData={{ part: id }} ref={(o) => { if (o) rig.objects.set(id, o); else rig.objects.delete(id) }}>
-      {id === 'chain' ? <Chain /> : <Solids of={solids} />}
+      {id === 'chain' ? <Chain /> : <Solids of={solids.filter((s) => !s.piece)} />}
+      {moving.map((name) => (
+        <group key={name} matrixAutoUpdate={false} ref={(o) => { if (o) rig.pieces.set(`${id}:${name}`, o) }}>
+          <Solids of={solids.filter((s) => s.piece === name)} />
+        </group>
+      ))}
       {/* Invisible disc, so a finger between the spokes still takes hold of the wheel. */}
       {(id === 'front-wheel' || id === 'rear-wheel') && (
         <mesh visible={false} rotation-x={Math.PI / 2}><cylinderGeometry args={[0.31, 0.31, 0.016, 32]} /></mesh>
@@ -128,11 +154,18 @@ function PartModel({ id }: { id: PartId }) {
   )
 }
 
-/** Hangs slack while the rear wheel is out. */
+const LIVE = liveChain()
+
+/** Hangs slack while the rear wheel is out. In the demos, `LIVE` takes its place. */
 function Chain() {
   const slack = useBike((s) => s.mode === 'workshop' && s.fitted.has('chain') && !s.fitted.has('rear-wheel'))
   const loose = useMemo(slackChain, [])
-  return <Solids of={slack ? loose : model('chain').solids} />
+  return (
+    <>
+      <group ref={(o) => { if (o) rig.pieces.set('chain:still', o) }}><Solids of={slack ? loose : model('chain').solids} /></group>
+      <primitive object={LIVE.group} />
+    </>
+  )
 }
 
 const HOSES = hoses()
@@ -159,7 +192,8 @@ function Bike() {
 
   useEffect(() => {
     view.resize(size.width, size.height)
-    if (view.untouched) view.home(everything(), true)
+    if (useBike.getState().show) actions.watch(true)
+    else if (view.untouched) view.home(everything(), true)
     invalidate()
   }, [view, size, invalidate])
 
@@ -187,6 +221,18 @@ function Bike() {
     invalidate()
   }, [spread, scope, view, invalidate])
 
+  const { show, look, pedalling, ring, cog, squeeze, spins } = useBike()
+  useEffect(() => {
+    rig.motion.set({ show, pedalling, ring, cog, squeeze, spins })
+    invalidate()
+  }, [show, pedalling, ring, cog, squeeze, spins, invalidate])
+  const shown = useRef(false)
+  useEffect(() => {
+    if (show) actions.watch()
+    else if (shown.current) actions.resetView()
+    shown.current = show !== null
+  }, [show, look])
+
   // Explore fades everything but the chosen part. The workshop lights it up, along
   // with anything in its way.
   const selected = useBike((s) => s.selected)
@@ -196,26 +242,36 @@ function Bike() {
   useEffect(() => { invalidate() }, [guide, message, invalidate])
   const fitted = useBike((s) => s.fitted)
   useEffect(() => {
-    const paint = (object: THREE.Object3D, fade: boolean, glow: string | null) => object.traverse((o) => {
+    const paint = (object: THREE.Object3D, opacity: number, glow: string | null) => object.traverse((o) => {
       const m = (o as THREE.Mesh).material
       if (!(m instanceof THREE.MeshStandardMaterial)) return
+      const fade = opacity < 1
       if (m.transparent !== fade) m.needsUpdate = true
       m.transparent = fade
-      m.opacity = fade ? 0.13 : 1
+      m.opacity = opacity
       m.depthWrite = !fade
       m.emissive.set(glow ?? '#000000')
       m.emissiveIntensity = blockers?.includes(object.userData.part) ? 0.9 : 0.55
       o.castShadow = !fade
     })
     const reading = mode === 'explore' && selected !== null
+    const opacity = (id: PartId) => {
+      // See through the caliper, to what is happening inside.
+      if (show) return LIT[show].includes(id) ? 1 : show === 'brake' && id === 'front-caliper' ? 0.3 : 0.1
+      return reading && id !== selected ? 0.13 : 1
+    }
     for (const [id, object] of rig.objects) {
       const glow = mode === 'explore' ? null : blockers?.includes(id) ? '#ff2a2a' : id === selected ? '#2f7bff' : null
-      paint(object, reading && id !== selected, glow)
+      paint(object, opacity(id), glow)
     }
-    for (const h of hoseRefs.current) if (h) paint(h, reading, null)
+    hoseRefs.current.forEach((h, i) => {
+      // In the brake demo, blue stands for the fluid being pushed along.
+      const front = show === 'brake' && i === 0
+      if (h) paint(h, front ? 1 : show || reading ? 0.13 : 1, front ? '#2f7bff' : null)
+    })
     invalidate()
     // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
-  }, [selected, blockers, mode, fitted, invalidate])
+  }, [selected, blockers, mode, fitted, show, invalidate])
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 1 / 20)
@@ -224,6 +280,16 @@ function Bike() {
     view.tick(dt, rig.calm)
     g.tick(dt)
     rig.tick(dt)
+    const still = rig.pieces.get('chain:still')
+    if (still) still.visible = !rig.motion.active
+    LIVE.group.visible = rig.motion.active
+    if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
+    if (useBike.getState().show === 'brake') {
+      hoseRefs.current[0]?.traverse((o) => {
+        const m = (o as THREE.Mesh).material
+        if (m instanceof THREE.MeshStandardMaterial) m.emissiveIntensity = rig.motion.squeeze * 1.6
+      })
+    }
 
     hoseRefs.current.forEach((h, i) => {
       if (h) h.visible = rig.explore === 1 ? rig.spread === 0 : rig.explore === 0 && HOSES[i].needs.every((id) => rig.settled(id))

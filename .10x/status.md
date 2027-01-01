@@ -1,7 +1,8 @@
 # Status
-- Milestones 1 and 2: done, approved on a real phone.
-- Milestone 3 (saving, undo, hints, guide): built, waiting for a try-out. The seat
-  clamp and quick-link animations from the spec are still to do.
-- Next, milestone 4: those animations, sound, accessibility check, automatic
-  quality scaling for slower phones.
-- Spec: `specs/2026-12-31-road-bike-explorer-design.md`. ADR: `adrs/001-*.md`.
+- Milestones 1, 2 and 3: done, approved on a real phone. The seat clamp and
+  quick-link animations from milestone 3 are still to do.
+- "How it works" demos (pedalling, gears, braking): built, waiting for a try-out.
+- Still open, milestone 4: those two animations, sound, accessibility check,
+  automatic quality scaling for slower phones.
+- After that: maintenance jobs, then section view.
+- Spec: `specs/2026-12-31-road-bike-explorer-design.md`. ADRs: `adrs/`.

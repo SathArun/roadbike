@@ -2,8 +2,12 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { add, mul, sub, type V3 } from '../geometry'
 
-/** Small drawing kit. A model is a list of solids; each colour becomes one mesh. */
-export interface Solid { g: THREE.BufferGeometry; c: Colour }
+/**
+ * Small drawing kit. A model is a list of solids; each colour becomes one mesh.
+ * `piece` names something that moves on its own inside a part, such as a brake pad.
+ */
+export interface Solid { g: THREE.BufferGeometry; c: Colour; piece?: string }
+export const piece = (name: string, solids: Solid[]): Solid[] => solids.map((s) => ({ ...s, piece: name }))
 
 export const COLOURS = {
   blue: { color: '#1f45c8', metalness: 0.1, roughness: 0.42 },
@@ -81,13 +85,15 @@ export function gear(c: Colour, teeth: number, r: number, hole: number, depth: n
   return plate(c, outline, depth, z, hole)
 }
 
-/** One geometry per colour, so a whole part costs only a few draw calls. */
+/** One geometry per colour and moving piece, so a whole part costs only a few draw calls. */
 export function weld(solids: Solid[]): Solid[] {
-  const byColour = new Map<Colour, THREE.BufferGeometry[]>()
-  for (const { g, c } of solids) {
+  const groups = new Map<string, { c: Colour; piece?: string; list: THREE.BufferGeometry[] }>()
+  for (const { g, c, piece } of solids) {
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name)
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
-    byColour.set(c, [...(byColour.get(c) ?? []), g])
+    const key = `${c} ${piece ?? ''}`
+    if (!groups.has(key)) groups.set(key, { c, piece, list: [] })
+    groups.get(key)!.list.push(g)
   }
-  return [...byColour].map(([c, list]) => ({ c, g: mergeGeometries(list)! }))
+  return [...groups.values()].map(({ c, piece, list }) => ({ c, piece, g: mergeGeometries(list)! }))
 }

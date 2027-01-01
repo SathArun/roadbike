@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { LIFT } from '../geometry'
 import { PARTS, PART_IDS, type GroupId, type PartId } from '../parts'
 import { model, turnedBox } from './models'
+import { Motion } from './motion'
 
 /**
  * Where every part is, and how it gets there. Lives outside React: it is read and
@@ -35,6 +36,11 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 /
 
 export class Rig {
   readonly objects = new Map<PartId, THREE.Group>()
+  /** Pieces that move inside a part, as 'part:piece'. */
+  readonly pieces = new Map<string, THREE.Object3D>()
+  /** What turns and slides in the demos. Only affects Explore. */
+  readonly motion = new Motion()
+  private posed = false
   readonly bodies = new Map<PartId, Body>()
   /** Where each part is drawn. */
   readonly shown = new Map<PartId, { pos: THREE.Vector3; quat: THREE.Quaternion }>()
@@ -195,6 +201,7 @@ export class Rig {
 
   get busy() {
     if (this.held || this.explore !== this.exploreGoal || this.spread !== this.spreadGoal) return true
+    if (this.motion.busy) return true
     for (const b of this.bodies.values()) if (b.steps.length || b.wiggle > 0) return true
     return false
   }
@@ -215,7 +222,13 @@ export class Rig {
         b.quat.copy(p.quat)
       }
     }
+    this.motion.tick(dt, this.calm)
     this.place()
+    // One last time after a demo ends, to put every piece back.
+    if (this.motion.active || this.posed) {
+      for (const [name, matrix] of Object.entries(this.motion.pieces())) this.pieces.get(name)?.matrix.copy(matrix)
+      this.posed = this.motion.active
+    }
   }
 
   private advance(id: PartId, b: Body, dt: number) {
@@ -253,15 +266,16 @@ export class Rig {
 
   private place() {
     const k = easeInOut(this.explore)
-    const still = new THREE.Quaternion()
     for (const id of PART_IDS) {
       const b = this.body(id)
       const s = this.shown.get(id)!
       s.pos.copy(b.pos)
       s.quat.copy(b.quat)
       if (k > 0) {
-        s.pos.lerp(this.explorePos(id), k)
-        s.quat.slerp(still, k)
+        const pos = this.explorePos(id), quat = new THREE.Quaternion()
+        this.motion.turn(id, pos, quat, LIFT)
+        s.pos.lerp(pos, k)
+        s.quat.slerp(quat, k)
       }
       const o = this.objects.get(id)
       if (!o) continue

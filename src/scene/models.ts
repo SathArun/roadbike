@@ -5,7 +5,7 @@ import {
 } from '../geometry'
 import { PARTS, type PartId } from '../parts'
 import { chainLinks } from './chain'
-import { ball, box, collar, gear, hose, plate, rod, spin, weld, type Solid } from './shapes'
+import { ball, box, collar, gear, hose, piece, plate, rod, spin, weld, type Solid } from './shapes'
 
 const SIDES = [-1, 1] as const
 const on = (a: V3, b: V3, t: number): V3 => add(a, mul(sub(b, a), t))
@@ -95,8 +95,10 @@ const lever = (): Solid[] => [
   hose('black', [[-0.008, 0.008, 0], [0.022, 0.014, 0], [0.05, 0.022, 0], [0.066, 0.042, 0]], 0.0155, 24, 14),
   ball('black', [0.067, 0.043, 0], 0.0155),
   ball('black', [-0.008, 0.008, 0], 0.0155),
-  hose('grey', [[0.058, 0.016, 0], [0.074, -0.02, 0], [0.07, -0.065, 0], [0.084, -0.105, 0]], 0.0052, 24, 8),
-  box('dark', [0.064, -0.028, 0], [0.007, 0.03, 0.013], 0.12),
+  ...piece('blade', [
+    hose('grey', [[0.058, 0.016, 0], [0.074, -0.02, 0], [0.07, -0.065, 0], [0.084, -0.105, 0]], 0.0052, 24, 8),
+    box('dark', [0.064, -0.028, 0], [0.007, 0.03, 0.013], 0.12),
+  ]),
 ]
 
 const axle = (half: number): Solid[] => [
@@ -130,7 +132,12 @@ const tyre = (): Solid[] => {
     return [WHEEL_R - 0.0145 + r * Math.cos(a), r * Math.sin(a)]
   })
   const outer = arc(0.0145, true), inner = arc(0.0118, false)
-  return [spin('rubber', [...outer, ...inner, outer[0]], 80)]
+  // A label on each side, as real tyres have. It also shows how far the wheel has turned.
+  const label: [number, number][] = [0.3262, 0.3178].flatMap((r, k) => Array.from({ length: 13 }, (_, i): [number, number] => {
+    const a = Math.PI / 2 + (k ? 1 : -1) * (i / 12 - 0.5) * 0.42
+    return [r * Math.cos(a), r * Math.sin(a)]
+  }))
+  return [spin('rubber', [...outer, ...inner, outer[0]], 80), ...SIDES.map((s) => plate('white', label, 0.0008, s * 0.0144))]
 }
 const tube = (): Solid[] => [
   { c: 'pink', g: new THREE.TorusGeometry(0.3195, 0.0088, 12, 72) },
@@ -169,11 +176,13 @@ const caliper = (turn: number): Solid[] => [
   ...SIDES.map((s) => box('dark', [0, 0, s * 0.0125], [0.036, 0.05, 0.013], turn)),
   box('dark', [-Math.cos(turn) * 0.014, -Math.sin(turn) * 0.014, 0], [0.01, 0.05, 0.026], turn),
   ...SIDES.map((s) => rod('grey', [0, 0, s * 0.018], [0, 0, s * 0.0215], 0.0115)),
+  // The pistons that push the pads, hidden inside the body.
+  ...SIDES.flatMap((s) => piece(s < 0 ? 'left' : 'right', [rod('metal', [0, 0, s * 0.0057], [0, 0, s * 0.0135], 0.0098)])),
 ]
-const pads = (turn: number): Solid[] => SIDES.flatMap((s) => [
+const pads = (turn: number): Solid[] => SIDES.flatMap((s) => piece(s < 0 ? 'left' : 'right', [
   box('copper', [0, 0, s * 0.0028], [0.022, 0.022, 0.0026], turn),
   box('metal', [0, 0, s * 0.0049], [0.026, 0.038, 0.0016], turn),
-])
+]))
 
 const bottomBracket = (): Solid[] => [
   ...SIDES.flatMap((s) => [
@@ -230,8 +239,7 @@ function frontDerailleur(): Solid[] {
     return plate('metal', pts, 0.0016, zz)
   }
   return [
-    cage(0.0105, 0.016), cage(-0.0085, 0.02),
-    box('metal', [-0.038, -0.004, 0.001], [0.003, 0.012, 0.02], 0.4),
+    ...piece('cage', [cage(0.0105, 0.016), cage(-0.0085, 0.02), box('metal', [-0.038, -0.004, 0.001], [0.003, 0.012, 0.02], 0.4)]),
     box('black', [-0.014, 0.022, -0.01], [0.034, 0.03, 0.03]),
     box('dark', [-0.02, 0.03, -0.026], [0.018, 0.02, 0.014]),
   ]
@@ -242,13 +250,13 @@ function rearDerailleur(): Solid[] {
   const zz = cogZ(5)
   return [
     rod('black', [0.002, -0.032, 0.073], [0.002, -0.032, 0.088], 0.0125),
-    hose('black', [[0.002, -0.032, 0.083], [-0.014, -0.05, 0.08], [-0.012, -0.078, 0.07], [gx, gy, zz + 0.014]], 0.0125, 20, 12),
+    ...piece('arm', [hose('black', [[0.002, -0.032, 0.083], [-0.014, -0.05, 0.08], [-0.012, -0.078, 0.07], [gx, gy, zz + 0.014]], 0.0125, 20, 12)]),
     box('dark', [-0.026, -0.052, 0.078], [0.018, 0.034, 0.026], 0.3),
-    ...SIDES.map((s) => rod('dark', [gx, gy, zz + s * 0.0085], [tx, ty, zz + s * 0.0085], 0.0055, 0.0055, 8)),
-    ...[[gx, gy], [tx, ty]].flatMap(([x, y]) => {
+    ...piece('cage', SIDES.map((s) => rod('dark', [gx, gy, zz + s * 0.0085], [tx, ty, zz + s * 0.0085], 0.0055, 0.0055, 8))),
+    ...[[gx, gy], [tx, ty]].flatMap(([x, y], i) => {
       const g = gear('black', 11, 0.0195, 0.004, 0.0022, zz)
       g.g.translate(x, y, 0)
-      return [g, rod('metal', [x, y, zz - 0.011], [x, y, zz + 0.011], 0.0045)]
+      return piece(i ? 'tension' : 'guide', [g, rod('metal', [x, y, zz - 0.011], [x, y, zz + 0.011], 0.0045)])
     }),
   ]
 }

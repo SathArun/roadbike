@@ -2,10 +2,12 @@ import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import { card } from '../cards'
 import { GROUPS, PARTS, REMOVABLE, type PartId } from '../parts'
 import { whyBlocked } from '../rules'
+import { showFor, type Show } from '../scene/motion'
 import { Scene, actions } from '../scene/Scene'
 import { useBike, type Mode } from '../store'
 import { Guide } from './Guide'
 import { Finder } from './Finder'
+import { SHOWS, ShowPanel } from './ShowPanel'
 import { ToolIcon } from './ToolIcon'
 
 function hasWebGL() {
@@ -66,9 +68,10 @@ function Spread() {
 }
 
 function ExplorePanel() {
-  const { selected, select, setMode } = useBike()
+  const { selected, show, select, setMode, startShow } = useBike()
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => { scroller.current?.scrollTo(0, 0) }, [selected])
+  if (show) return <ShowPanel show={show} />
   if (!selected) {
     return (
       <>
@@ -76,6 +79,10 @@ function ExplorePanel() {
         <div className="read">
           <h2>Tap any part to see what it does</h2>
           <p>{TURN_ZOOM} Slide “Spread apart” to see how everything fits together.</p>
+          <h3>See it working</h3>
+          <div className="shows">
+            {(Object.keys(SHOWS) as Show[]).map((s) => <button key={s} id={`show-${s}`} onClick={() => startShow(s)}>{SHOWS[s].short}</button>)}
+          </div>
           <p>When you’re ready to take it to pieces, switch to Workshop.</p>
         </div>
       </>
@@ -83,6 +90,7 @@ function ExplorePanel() {
   }
   const part = PARTS[selected]
   const c = card(part.card)
+  const working = showFor(selected)
   return (
     <>
       <Spread />
@@ -93,6 +101,7 @@ function ExplorePanel() {
           <button id="done" onClick={() => select(null)}>Done</button>
         </div>
         <p className="what">{c.what}</p>
+        {working && <button id="see" className="main" onClick={() => startShow(working)}>See it working</button>}
         <h3>What it does</h3><p>{c.does}</p>
         <h3>How it works</h3><p>{c.works}</p>
         <h3>Signs of wear</h3><p>{c.wear}</p>

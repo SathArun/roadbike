@@ -136,6 +136,68 @@ async function play(name, device) {
   await shot('0-spread')
   await page.fill('#spread', '0')
 
+  // --- See it working ---
+  const motion = () => page.evaluate(() => {
+    const { angle, speed, cage, squeeze, active } = window.__bike.rig.motion
+    return { angle: { ...angle }, speed: { ...speed }, cage, squeeze, active }
+  })
+  const until = (test) => page.waitForFunction(`(({ motion: m }) => ${test})(window.__bike.rig)`, null, { timeout: 15000 })
+  const inside = async (ids) => {
+    const box = await page.locator('canvas').boundingBox()
+    for (const id of ids) {
+      const p = await at(id)
+      assert.ok(p.x > box.x && p.x < box.x + box.width && p.y > box.y && p.y < box.y + box.height, `${name}: ${id} out of view`)
+    }
+  }
+  const camera = () => page.waitForFunction(() => !window.__bike.cam.busy)
+  const calm = !!options.reducedMotion
+  await page.click('#done')
+  await page.click('#show-drive')
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().pedalling), !calm, `${name}: should start moving unless motion is reduced`)
+  if (calm) await page.click('#pedal')
+  await until('m.angle.wheel > 1')
+  await camera()
+  await inside(['rear-wheel', 'chainrings'])
+  await shot('a-drive')
+  await tap(await at('cassette'))
+  await page.waitForTimeout(100)
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().show), 'drive', `${name}: a tap ended the demo`)
+  await page.click('#pedal')
+  await until('m.speed.crank === 0 && m.speed.wheel > 0')
+  await page.click('#end-show'); await still()
+  assert.equal((await motion()).active, false)
+
+  await page.click('#show-gears')
+  for (let i = 0; i < 3; i++) await page.click('#easier')
+  await page.click('#small')
+  await until('m.cog === 8 && m.ring === 0')
+  assert.ok((await motion()).cage < -0.3, `${name}: derailleur arm should swing back`)
+  await camera()
+  await inside(['cassette', 'chainrings'])
+  await shot('b-gears')
+  await page.click('#end-show'); await still()
+
+  await page.click('#show-brake')
+  await page.click('#spin'); await camera()
+  await until('m.speed.front > 1')
+  await inside(['front-pads'])
+  // A real finger on the slider, all the way to the right.
+  const slider = await page.locator('#squeeze').boundingBox()
+  const y = slider.y + slider.height / 2
+  await send('touchStart', [{ x: slider.x + 9, y }])
+  for (const k of [0.2, 0.5, 0.8, 1]) { await send('touchMove', [{ x: slider.x + 9 + (slider.width - 18) * k, y }]); await page.waitForTimeout(30) }
+  await send('touchEnd', [])
+  await until('m.squeeze > 0.9 && m.speed.front === 0')
+  await shot('c-brake')
+  await page.click('#look-all'); await camera()
+  await inside(['left-lever', 'front-pads'])
+  await shot('d-brake-all')
+  // Leaving for the workshop ends the demo and puts everything back.
+  await page.click('#workshop'); await still()
+  assert.equal((await motion()).active, false)
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().fitted.size), 39)
+  await page.click('#explore'); await still()
+
   // --- Workshop ---
   await page.click('#workshop'); await still()
   await page.click('#view'); await still()
