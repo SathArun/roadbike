@@ -68,13 +68,21 @@ export class Repair {
   private stroke = 0
   private bar = 0
   busy = false
+  private first = true
 
   /** Called once for every picture. */
   update(job: Job | null, at: Stage | null, rig: Rig, dt: number, time: number) {
     this.busy = false
+    // Opening a saved repair: start as it was left, without replaying it.
+    if (this.first) {
+      this.pulled = job?.thornOut ? 1 : 0
+      this.bar = job?.bar ?? 0
+    }
+    const snap = rig.calm || this.first
+    this.first = false
     const workshop = rig.exploreGoal === 0
     const near = (v: number, goal: number, secs: number) => {
-      const step = rig.calm ? 1 : dt / secs
+      const step = snap ? 1 : dt / secs
       if (Math.abs(goal - v) > step) this.busy = true
       return Math.abs(goal - v) <= step ? goal : v + Math.sign(goal - v) * step
     }

@@ -27,6 +27,8 @@ const jobStage = () => { const { job, fitted } = useBike.getState(); return job 
 let gestures: Gestures | null = null
 let cam: CameraRig | null = null
 let wake = () => {}
+/** The view has moved in on a fastening, and has yet to move back. */
+let closeIn = false
 
 const corners = (b: THREE.Box3) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(
   i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z,
@@ -43,6 +45,7 @@ const everything = () => {
 
 export const actions = {
   remove(id: PartId) {
+    gestures?.cancelAll()
     useBike.getState().setFitted(id, false)
     const fastening = id === 'seatpost' ? rig.bounds('seat-clamp')
       : id === 'chain' ? new THREE.Box3().setFromCenterAndSize(linkNow().add(rig.body('chain').pos), new THREE.Vector3(0.1, 0.1, 0.1)) : null
@@ -52,14 +55,22 @@ export const actions = {
       return
     }
     // Move in to see it come undone, then back out to see the part come off.
-    rig.toFloor(id, 0, true, () => actions.landed(id))
+    rig.toFloor(id, 0, true, () => { closeIn = false; actions.landed(id) })
+    closeIn = true
     cam?.focus(fastening, 1, 0.42)
     wake()
   },
   fit(id: PartId) {
+    gestures?.cancelAll()
     useBike.getState().setFitted(id, true)
     rig.toMount(id)
+    actions.standBack()
     wake()
+  },
+  /** After a change of mind while the view was close in. */
+  standBack() {
+    if (closeIn) cam?.home(everything())
+    closeIn = false
   },
   /** Keep a part that has just been put down in the picture. */
   landed(id: PartId) {
@@ -70,12 +81,12 @@ export const actions = {
   strip() { actions.moveAll(() => useBike.getState().commit(new Set<PartId>(['frame']))) },
   rebuild() { actions.moveAll(() => useBike.getState().commit(new Set(PART_IDS))) },
   undo() {
-    // Let go of anything being dragged first, so it isn't left behind.
-    gestures?.cancelAll()
     actions.moveAll(() => useBike.getState().undo())
   },
   /** Make a change, then move every part that it affects, one shortly after another. */
   moveAll(change: () => void) {
+    // Let go of anything being dragged first, so it isn't left behind.
+    gestures?.cancelAll()
     const before = useBike.getState().fitted
     change()
     const { fitted } = useBike.getState()
@@ -85,8 +96,9 @@ export const actions = {
     off.forEach((id, i) => rig.toFloor(id, i * 0.07, off.length === 1))
     on.forEach((id, i) => rig.toMount(id, undefined, i * 0.07))
     const all = everything()
-    if (off.length + on.length > 1) cam?.home(all)
+    if (off.length + on.length > 1 || closeIn) cam?.home(all)
     else cam?.include([...off, ...on].flatMap(finalCorners), all)
+    closeIn = false
     wake()
   },
   hint() {
@@ -275,7 +287,7 @@ function Bike() {
     const g = new Gestures(gl.domElement, rig, view, invalidate, actions.landed)
     gestures = g
     const detach = g.attach()
-    if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl } })
+    if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl, setDpr } })
     // Phones may throw the picture away while another app is open.
     const again = () => { drawn.current = null; invalidate() }
     gl.domElement.addEventListener('webglcontextrestored', again)
@@ -287,7 +299,7 @@ function Bike() {
       detach()
       gestures = null
     }
-  }, [view, gl, invalidate])
+  }, [view, gl, invalidate, setDpr])
 
   useEffect(() => {
     view.resize(size.width, size.height)
@@ -337,11 +349,14 @@ function Bike() {
   const job = useBike((s) => s.job)
   const jobKind = useBike((s) => (s.job && s.mode === 'workshop' ? stage(s.job, s.fitted).kind : null))
   const before = useRef<typeof jobKind>(null)
+  const closeUp = useRef(false)
   useEffect(() => {
     const was = before.current
     before.current = jobKind
     const look = () => {
-      if (!actions.watchJob() && mode === 'workshop' && was && ['find', 'thorn', 'fix', 'pump'].includes(was)) actions.resetView()
+      const watching = actions.watchJob()
+      if (closeUp.current && !watching && mode === 'workshop') actions.resetView()
+      closeUp.current = watching
     }
     // Long enough to see the thorn come out, or the patch go on.
     const wait = was === 'thorn' && jobKind === 'fix' ? 700 : was === 'fix' && jobKind === 'move' ? 1300 : 0
@@ -442,7 +457,8 @@ function Bike() {
     if (rig.motion.active && clicks > turnedBy.current && speed.wheel > speed.cassette) play('tick')
     turnedBy.current = clicks
     // Brake pads rubbing, or air getting out.
-    rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), mending && at?.kind === 'find' ? bubbling(mending) * 0.7 : 0))
+    const leaking = mending && at?.kind === 'find' && useBike.getState().mode === 'workshop'
+    rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), leaking ? bubbling(mending) * 0.7 : 0))
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
     const { show: showing, look: looking } = useBike.getState()
     for (const { side, mesh } of FLUID) {

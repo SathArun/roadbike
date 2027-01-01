@@ -86,3 +86,9 @@ Not done: trying it with a real screen reader such as VoiceOver or TalkBack.
 - Hole position is random each time, kept away from the valve. Progress is saved.
 - Simplified: the tyre comes right off (the text says one side is enough on a real bike),
   and the wheel lies on the floor for pumping.
+
+# Review of the whole code base
+Ten bugs fixed, each with a check in `e2e/regress.mjs` except the last two small ones
+noted here: the "done" sound could repeat, and a saved repair replayed its animations on
+opening. The seatpost now needs its clamp on first. `Stage` is memoised on purpose:
+drawing the canvas component again resets the picture quality.

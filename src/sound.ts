@@ -94,6 +94,8 @@ export function rub(level: number) {
 
 export function listen() {
   for (const e of ['pointerup', 'keydown', 'click']) window.addEventListener(e, ready)
+  // No pictures are drawn in the background, so nothing else would stop a steady sound.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) rub(0) })
   useBike.subscribe((s, was) => {
     if (s.sound && !was.sound) { ready(); setTimeout(() => play('on'), 60) }
     if (!s.sound && was.sound) rub(0)
@@ -102,7 +104,7 @@ export function listen() {
       if (s.job.bar > was.job.bar) play('pump')
       if (s.job.thornOut && !was.job.thornOut) play('off')
       if ((s.job.found && !was.job.found) || (s.job.fixed && !was.job.fixed)) play('on')
-      if (s.fitted !== was.fitted && stage(s.job, s.fitted).kind === 'done') setTimeout(() => play('done'), 700)
+      if (s.fitted !== was.fitted && stage(s.job, s.fitted).kind === 'done' && stage(was.job, was.fitted).kind !== 'done') setTimeout(() => play('done'), 700)
     }
     if (s.show === 'gears' && (s.cog !== was.cog || s.ring !== was.ring) && was.show) play('shift')
   })

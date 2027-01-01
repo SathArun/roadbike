@@ -17,6 +17,7 @@ npm run dev      # also prints an address to open on a phone on the same Wi-Fi
 npm test         # part order, shapes and floor layout
 npm run e2e      # real touch events on emulated phones (needs Playwright)
 npm run access   # accessibility audit, keyboard-only session, sound
+npm run regress  # bugs found before, which must not come back
 npm run build    # one self-contained file: dist/index.html
 ```
 

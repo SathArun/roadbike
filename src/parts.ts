@@ -228,7 +228,7 @@ export const PARTS: Record<PartId, Part> = {
 
   // --- seat ---
   seatpost: part({
-    name: 'Seatpost', group: 'seat', card: 'seatpost', travelsWith: 'frame',
+    name: 'Seatpost', group: 'seat', card: 'seatpost', travelsWith: 'frame', on: ['seat-clamp'],
     // Lies on its side, so an attached saddle rests on the floor too.
     mount: SEAT_TOP, slide: [SEAT_UP, 0.15], floor: { at: [0.13, 1.26], rot: [Q, 0, Q] }, spread: mul(SEAT_UP, 0.19),
   }),

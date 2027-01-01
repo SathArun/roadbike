@@ -80,6 +80,9 @@ export const useBike = create<State>((set, get) => {
     const done = fitted.size === PART_IDS.length
     const moved = PART_IDS.filter((id) => fitted.has(id) !== s.fitted.has(id))
     const what = moved.length === 1 ? PARTS[moved[0]].name : `${moved.length} parts`
+    // Worth a word after a real rebuild, not after one part came off and went back.
+    let most = s.fitted.size
+    for (let i = history.length - 1; i >= 0 && history[i].size < PART_IDS.length; i--) most = Math.min(most, history[i].size)
     let guide = s.guide
     if (guide?.step === 'pull' && !more) {
       guide = { step: 'refit', target: PART_IDS.find((id) => s.fitted.has(id) && !fitted.has(id)) ?? null }
@@ -91,7 +94,7 @@ export const useBike = create<State>((set, get) => {
       fitted, history, guide, hinted: null, spoken: `${what} ${more ? 'back on' : 'off'}.`,
       goal: goalMet ? null : s.goal,
       aim: done ? 'apart' : fitted.size === 1 ? 'together' : asHinted ? s.aim : more ? 'together' : 'apart',
-      message: done && more && !guide && !s.job && s.fitted.size < PART_IDS.length - 1
+      message: done && more && !guide && !s.job && most < PART_IDS.length - 1
         ? { text: 'All 39 pieces are back on.', tone: 'good', parts: [], key: ++key } : null,
     })
   }
@@ -114,7 +117,7 @@ export const useBike = create<State>((set, get) => {
     mode: saved?.mode ?? 'explore',
     spread: 0,
     scope: null,
-    aim: 'apart',
+    aim: saved?.fitted.size === 1 ? 'together' : 'apart',
     hinted: null,
     goal: null,
     guide: saved?.guided ? null : { step: 'turn', target: null },
@@ -201,7 +204,10 @@ export const useBike = create<State>((set, get) => {
     say: (text, parts = []) => set({ message: { text, tone: 'stop', parts, key: ++key } }),
     hush: () => set({ message: null }),
 
-    startGuide: () => set({ job: null, guide: { step: 'turn', target: null }, mode: 'explore', selected: null, message: null, spread: 0 }),
+    startGuide: () => {
+      get().endShow()
+      set({ guide: { step: 'turn', target: null }, mode: 'explore', selected: null, message: null, goal: null, hinted: null, spread: 0 })
+    },
     guideNext: () => {
       const step = get().guide?.step
       if (step === 'turn') set({ guide: { step: 'tap', target: null } })

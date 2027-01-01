@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { card } from '../cards'
 import { GROUPS, PARTS, REMOVABLE, type PartId } from '../parts'
 import { whyBlocked } from '../rules'
@@ -29,6 +29,9 @@ class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
 const NoScene = () => (
   <p className="no3d">This browser can’t show the 3D bike. You can still use “Find a part” to read about each one.</p>
 )
+
+/** Drawn once: drawing it again would undo any change in picture quality. */
+const Stage = memo(() => <Guard><Scene /></Guard>)
 
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 const TURN_ZOOM = coarse ? 'Drag to turn the bike, and pinch to zoom.' : 'Drag to turn the bike, and scroll to zoom.'
@@ -224,7 +227,8 @@ export function App() {
     window.addEventListener('keydown', undo)
     return () => window.removeEventListener('keydown', undo)
   }, [])
-  const pick = (id: PartId) => { select(id); actions.find(id); setTimeout(() => toHeading(true)) }
+  // Afterwards, because closing a demo moves the view as well.
+  const pick = (id: PartId) => { select(id); setTimeout(() => { actions.find(id); toHeading(true) }) }
   // When the button someone pressed goes away, carry on from the new heading.
   const { selected, show, fitted, spoken, job } = useBike()
   useEffect(() => { toHeading() }, [mode, selected, show, fitted, guide, job])
@@ -235,7 +239,7 @@ export function App() {
         aria-label="3D road bike on a stand. Arrow keys turn it, plus and minus zoom. Use Find a part to reach every part."
         onKeyDown={(e) => { if (!e.ctrlKey && !e.metaKey && KEYS[e.key]) { e.preventDefault(); KEYS[e.key]() } }}
       >
-        {webgl ? <Guard><Scene /></Guard> : <NoScene />}
+        {webgl ? <Stage /> : <NoScene />}
         <Labels />
       </div>
       <p className="unseen" role="status">{spoken}</p>
@@ -249,7 +253,8 @@ export function App() {
         {talking ? null : guide ? <Guide /> : (
           <div className="view">
             <button id="find" aria-label="Find a part" onClick={() => setFinding(true)}>Find<i> a part</i></button>
-            <button id="guide" aria-label="Show the guide" title="Show the guide" onClick={useBike.getState().startGuide}>?</button>
+            {/* The guide uses the workshop, so it would get in the way of a repair. */}
+            {!job && <button id="guide" aria-label="Show the guide" title="Show the guide" onClick={useBike.getState().startGuide}>?</button>}
             <SoundButton />
             <span />
             <button id="view" onClick={actions.resetView}>Reset view</button>
