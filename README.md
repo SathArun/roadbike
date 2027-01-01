@@ -1,1 +1,38 @@
-# roadbike
+# Road bike workshop
+
+A 3D road bike for the browser, in 39 pieces.
+
+- **Explore:** tap a part to read what it does, how it works, signs of wear, how it
+  comes off and with which tool. A slider spreads the bike apart. Three demos let you
+  pedal, change gear and brake to see how it works.
+- **Workshop:** pull parts off by touch, in a realistic order, and put them back. With
+  hints and undo, and progress is saved in the browser.
+
+[Design spec](.10x/specs/2026-12-31-road-bike-explorer-design.md) ·
+[Status](.10x/status.md)
+
+```sh
+npm install
+npm run dev      # also prints an address to open on a phone on the same Wi-Fi
+npm test         # part order, shapes and floor layout
+npm run e2e      # real touch events on emulated phones (needs Playwright)
+npm run access   # accessibility audit, keyboard-only session, sound
+npm run regress  # bugs found before, which must not come back
+npm run build    # one self-contained file: dist/index.html
+```
+
+| Where | What |
+|---|---|
+| `src/parts.ts` | Every part: what it travels with, order, position, slide path, floor spot |
+| `src/cards.ts` | The text on the part cards |
+| `src/rules.ts` | What can move, and why not |
+| `src/hints.ts` | What to do next |
+| `src/job.ts` | The puncture repair: what to do next, worked out from the bike |
+| `src/scene/repair.ts` | Bubbles, thorn, patch and pump |
+| `src/save.ts` | Saved progress |
+| `src/sound.ts` | Sounds, made in the browser |
+| `src/scene/quality.ts` | Lowers picture quality on slow devices |
+| `src/scene/gestures.ts` | All touch and mouse handling |
+| `src/scene/rig.ts` | Where each part is, and its animation |
+| `src/scene/motion.ts` | How moving parts drive each other in the demos |
+| `src/scene/models.ts` | Part shapes |

@@ -1,0 +1,214 @@
+:root { color-scheme: light; --yellow: #ffcf33; --ink: #17181c; --blue: #1f45c8; --red: #c9151d; --gap: 16px }
+* { box-sizing: border-box; min-width: 0 }
+html, body, #root { height: 100%; margin: 0 }
+body {
+  position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none;
+  background: var(--yellow); color: var(--ink);
+  font: 16px/1.45 Archivo, system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+.loading, .no3d { padding: 90px 24px 24px; margin: 0; max-width: 34em }
+
+main { height: 100%; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); position: relative }
+.stage { grid-area: 1 / 1; position: relative; overflow: hidden }
+.stage canvas {
+  display: block; touch-action: none; cursor: grab;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.stage canvas:active { cursor: grabbing }
+
+header {
+  grid-area: 1 / 1; align-self: start; z-index: 1; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(var(--gap) + env(safe-area-inset-right, 0px)) 0 calc(var(--gap) + env(safe-area-inset-left, 0px));
+}
+h1 { margin: 0; font-size: 20px; line-height: 1.05; font-weight: 800; font-stretch: 112% }
+/* The brake hose runs up through the title here. */
+.close-up h1 { opacity: 0 }
+.modes { pointer-events: auto; flex: none; display: flex; background: #fff; border-radius: 8px }
+.modes button { padding: 0 12px }
+.modes [aria-pressed=true] { background: var(--ink); color: #fff }
+
+/* Holds one of: a message, the guide, or the corner buttons. */
+.low {
+  grid-area: 1 / 1; align-self: end; z-index: 1; pointer-events: none; display: grid;
+  padding: 0 calc(var(--gap) + env(safe-area-inset-right, 0px)) 10px calc(var(--gap) + env(safe-area-inset-left, 0px));
+}
+.view { display: flex; gap: 8px }
+.view span { flex: 1 }
+.view button, .guide button { pointer-events: auto }
+#guide, #sound { width: 44px; padding: 0 !important; font-weight: 800 }
+#sound svg { display: block; margin: auto }
+#sound[aria-pressed=true] { background: var(--ink); color: #fff }
+#find i { font-style: normal; white-space: pre }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%) }
+.stage:focus-visible { outline: 4px solid var(--ink); outline-offset: -4px }
+h2:focus { outline: none }
+
+.message { justify-self: center; margin: 0 }
+.message span {
+  display: block; color: #fff; font-weight: 600; padding: 10px 16px; border-radius: 8px; background: var(--red);
+  animation: pop .18s ease-out;
+}
+.message .hint { background: var(--blue) }
+.message .good { background: var(--ink) }
+
+.guide {
+  justify-self: center; width: min(100%, 440px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  background: var(--ink); color: #fff; border-radius: 8px; padding: 10px 8px 4px 16px;
+}
+.guide p { margin: 0; flex: 1 0 100%; font-weight: 600; line-height: 1.3; padding-right: 8px }
+.guide span { flex: 1; font-size: 14px }
+.guide button { background: none; color: #fff }
+.guide button.next { background: var(--yellow); color: var(--ink) }
+.guide button:focus-visible { outline-color: #fff }
+@keyframes pop { from { transform: translateY(8px); opacity: 0 } }
+
+.panel {
+  grid-area: 2 / 1; background: #fff;
+  padding: 16px calc(var(--gap) + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(var(--gap) + env(safe-area-inset-left, 0px));
+}
+/* Fixed heights, so choosing a part never resizes the bike mid-gesture. */
+.card { height: 146px; overflow-y: auto }
+h2 { margin: 0; font-size: 20px; line-height: 1.15; font-weight: 800; font-stretch: 108% }
+h3 { margin: 12px 0 0; font-size: 15px; line-height: 1.3; font-weight: 700 }
+.card { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); row-gap: 4px }
+.card p { margin: 0; font-size: 15px; overflow-y: auto }
+.do { display: flex; gap: 8px }
+.do button:not(.main), .title button { background: #ecedf0 }
+
+.explore .panel { height: 45dvh; display: flex; flex-direction: column; padding-top: 6px }
+.spread { flex: none; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600 }
+.spread label { flex: none }
+.spread input { flex: 1; height: 44px; margin: 0; accent-color: var(--blue) }
+.spread button { flex: none; padding: 0; background: none; color: var(--blue); font-size: 15px }
+.spread button:disabled { color: inherit }
+.read { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px }
+.read > h2 { margin: 6px 0 }
+.read p { margin: 2px 0 0; max-width: 62ch }
+.labels { position: absolute; inset: 0; pointer-events: none }
+.labels svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.labels line { stroke: var(--ink); stroke-width: 2 }
+.labels circle { fill: var(--ink); stroke: #fff; stroke-width: 1.5 }
+.labels span {
+  position: absolute; top: 0; left: 0; height: 26px; line-height: 26px; padding: 0 8px; border-radius: 6px;
+  background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.shows { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px }
+.shows button { background: var(--yellow) }
+.read > #see { margin-top: 10px }
+
+.job { display: flex; flex-direction: column; height: 254px; gap: 6px }
+.job .top { flex: none; display: flex; align-items: center; gap: 8px; margin-top: -8px }
+.job .top b { flex: 1 }
+.job .top button { background: #ecedf0 }
+.job > .reach { flex: none; height: 6px; margin: 0; max-width: none }
+.job h2 { margin: 2px 0 }
+.job .read { padding: 0 }
+.job .do { flex: none; align-items: center; flex-wrap: wrap }
+.search { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px }
+.search label { font-weight: 700 }
+.search input { flex: 1; height: 44px; margin: 0; accent-color: var(--blue) }
+.search b { flex: 1 0 100%; color: var(--blue) }
+.gauge { flex: 1; display: flex; align-items: center; gap: 10px }
+.gauge .reach { flex: 1; margin: 0; height: 14px; border-radius: 7px }
+.show { display: flex; flex-direction: column; height: 100%; gap: 8px; padding-top: 6px }
+.show .title { flex: none; padding: 0 }
+.controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px }
+.controls > div { display: flex; align-items: center; gap: 8px }
+.controls b { min-width: 2.9em }
+.controls button:not(.main) { background: #ecedf0 }
+.controls [aria-pressed=true] { background: var(--ink) !important; color: #fff }
+.squeeze { flex: 1 0 100% }
+.squeeze label { font-weight: 700; flex: none }
+.squeeze input { flex: 1; height: 44px; margin: 0; accent-color: var(--blue) }
+.show .read { min-height: 0 }
+.show .read p { margin: 0 0 8px }
+.show .big { font-weight: 700; font-size: 17px; line-height: 1.3 }
+.reach { height: 10px; border-radius: 5px; background: #ecedf0; margin: 0 0 10px; overflow: hidden; max-width: 62ch }
+.reach i { display: block; height: 100%; background: var(--blue); border-radius: 5px; transition: width .3s }
+.title { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; background: #fff; padding: 2px 0 }
+.title h2 { flex: 1 }
+.title button { flex: none }
+.read .what { font-size: 17px; line-height: 1.35 }
+.tool { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--blue) }
+.tool svg { flex: none }
+.tool p { margin: 0; color: var(--ink); font-weight: 600 }
+.care { margin: 14px 0; padding: 10px 14px; background: var(--yellow); border-radius: 8px }
+.care h3 { margin: 0 }
+
+button {
+  font: inherit; font-weight: 600; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px;
+  background: #fff; color: var(--ink); cursor: pointer; touch-action: manipulation; white-space: nowrap;
+}
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px }
+button:disabled { opacity: .45; cursor: default }
+button.main { background: var(--blue); color: #fff }
+
+.chips { display: flex; align-items: center; height: 56px; gap: 8px; margin: 6px calc(-1 * var(--gap)) 0; padding: 0 var(--gap); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain }
+.chips button { flex: none; background: var(--yellow) }
+.chips p { margin: 0; font-size: 15px }
+.chips [aria-pressed=true] { background: var(--ink); color: #fff }
+.foot { display: flex; align-items: center; gap: 12px; font-size: 15px }
+.foot span { flex: 1 }
+.foot button { padding: 0; background: none; color: var(--blue) }
+.foot .pill { background: #ecedf0; color: var(--ink); padding: 0 14px }
+.foot button:disabled { color: inherit }
+
+.finder {
+  width: min(560px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; color: var(--ink); background: #fff;
+}
+.finder[open] { display: flex; flex-direction: column }
+.finder::backdrop { background: #17181c99 }
+.finder .top { display: flex; gap: 8px; padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 8px }
+.finder input { flex: 1; font: inherit; height: 44px; padding: 0 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: inherit }
+.finder .top button { background: #ecedf0 }
+.results { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)) }
+.results h3 { font-size: 17px; margin: 16px 0 6px }
+.results ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.results button { width: 100%; text-align: left; white-space: normal; line-height: 1.2; background: #ecedf0; padding: 6px 12px }
+.results small { margin-left: 8px; font-size: 13px; background: var(--yellow); border-radius: 4px; padding: 1px 6px }
+
+@media (max-width: 360px) {
+  h1 { font-size: 16px }
+  .modes button, .view button { padding: 0 10px; font-size: 15px }
+  #find i { display: none }
+  .foot { gap: 8px; font-size: 14px }
+  .foot .pill { padding: 0 9px }
+}
+/* Side by side on laptops, tablets and phones held sideways. */
+@media (min-width: 820px), (orientation: landscape) and (max-height: 520px) {
+  main { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(296px, 34vw, 420px) }
+  .panel, .explore .panel { grid-area: 1 / 2; height: 100%; min-height: 0; display: flex; flex-direction: column; padding-top: calc(12px + env(safe-area-inset-top, 0px)); padding-left: 20px }
+  .card { height: auto; flex: none; display: block }
+  .card p { margin: 6px 0 12px; font-size: 16px }
+  .job { height: 100% }
+  .job .read { flex: 0 1 auto; margin-bottom: 8px }
+  .chips { flex: 0 1 auto; height: auto; flex-wrap: wrap; align-content: start; overflow: auto; margin: 16px 0 8px; padding: 2px 0 }
+  .foot { margin-top: auto; flex: none }
+  h1 { font-size: 26px }
+  h2 { font-size: 24px }
+}
+/* Phones held sideways have little height: keep every control in reach. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .card { flex: 1 1 0; min-height: 0; overflow-y: auto }
+  .card p { font-size: 15px; margin: 4px 0 8px }
+  .chips { flex: none; flex-wrap: nowrap; height: 52px; margin: 0 }
+  .spread { flex-wrap: wrap; column-gap: 8px; row-gap: 0 }
+  .spread input { order: 1; flex: 1 0 100%; height: 32px }
+  .spread button { margin-left: auto }
+  h1, h2 { font-size: 19px }
+  .foot { flex-wrap: wrap; gap: 0 16px }
+  .foot span { flex: 1 0 100%; order: 1 }
+  .foot :not(.pill, span) { order: 2 }
+}
+@media (prefers-reduced-motion: reduce) { .message span { animation: none } .reach i { transition: none } }
+/* Demos: keep the answer in view under the controls where there is little room. */
+@media (max-width: 360px), (orientation: landscape) and (max-height: 520px) {
+  .show h2 { font-size: 17px }
+  .controls { gap: 8px }
+  .controls button { padding: 0 9px; font-size: 15px }
+  .controls b, .squeeze label { font-size: 15px }
+  .show .big { font-size: 16px }
+  .labels span { font-size: 13px; padding: 0 6px }
+}
