@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { FULL, bubbling, newJob, onSpot, readJob, stage, type Side } from './job'
+import { FULL, bubbling, jobFor, newJob, onSpot, readJob, stage, type JobKind, type Pads, type Puncture, type Side } from './job'
 import { PART_IDS, type PartId } from './parts'
 import { whyBlocked } from './rules'
 import { format, parse } from './save'
@@ -16,16 +16,24 @@ function follow() {
   } else if (at.kind === 'find') s().repair({ found: true })
   else if (at.kind === 'thorn') s().repair({ thornOut: true })
   else if (at.kind === 'fix') s().repair({ fixed: 'patch' })
-  else if (at.kind === 'pump') s().repair({ bar: s().job!.bar + 1 })
+  else if (at.kind === 'pump') s().repair({ bar: (s().job as Puncture).bar + 1 })
+  else if (at.kind === 'push') s().repair({ pushed: (s().job as Pads).pushed + 1 })
+  else if (at.kind === 'compare') s().repair({ chosen: 'resin' })
+  else if (at.kind === 'squeeze') s().repair({ firm: (s().job as Pads).firm + 1 })
   return at
 }
 
-describe('puncture job', () => {
+const ORDER: Record<JobKind, string[]> = {
+  puncture: ['1 -axle', '2 -wheel', '3 -tyre', '4 -tube', '5 find', '6 thorn', '7 fix', '8 +tube', '9 +tyre', '10 pump', '11 +wheel', '12 +axle'],
+  pads: ['1 -axle', '2 -wheel', '3 push', '4 -pads', '5 compare', '6 +pads', '7 +wheel', '8 +axle', '9 squeeze'],
+}
+
+describe('repairs', () => {
   beforeEach(() => useBike.setState({ ...useBike.getInitialState(), fitted: new Set(PART_IDS), guide: null, mode: 'workshop' }))
 
-  for (const side of ['front', 'rear'] as Side[]) {
-    it(`goes through every step in order, ${side}`, () => {
-      s().startJob(side)
+  for (const kind of ['puncture', 'pads'] as JobKind[]) for (const side of ['front', 'rear'] as Side[]) {
+    it(`goes through every step in order, ${kind}, ${side}`, () => {
+      s().startJob(kind, side)
       const seen: string[] = []
       for (let i = 0; now().kind !== 'done'; i++) {
         const at = follow()
@@ -33,7 +41,7 @@ describe('puncture job', () => {
         if (seen.at(-1) !== text) seen.push(text)
         expect(i).toBeLessThan(30)
       }
-      expect(seen).toEqual(['1 -axle', '2 -wheel', '3 -tyre', '4 -tube', '5 find', '6 thorn', '7 fix', '8 +tube', '9 +tyre', '10 pump', '11 +wheel', '12 +axle'])
+      expect(seen).toEqual(ORDER[kind])
       expect(s().fitted.size).toBe(PART_IDS.length)
     })
   }
@@ -41,7 +49,7 @@ describe('puncture job', () => {
   it('still finishes when people undo and wander off', () => {
     for (let run = 0; run < 40; run++) {
       useBike.setState({ fitted: new Set(PART_IDS), history: [] })
-      s().startJob(run % 2 ? 'front' : 'rear')
+      s().startJob(run % 4 < 2 ? 'pads' : 'puncture', run % 2 ? 'front' : 'rear')
       for (let i = 0; i < 40; i++) {
         const dice = Math.random()
         if (dice < 0.25) s().undo()
@@ -55,16 +63,16 @@ describe('puncture job', () => {
   })
 
   it('lets the air out when the tyre comes off again', () => {
-    s().startJob('front')
+    s().startJob('puncture', 'front')
     while (now().kind !== 'done') follow()
-    expect(s().job!.bar).toBe(FULL)
+    expect((s().job as Puncture).bar).toBe(FULL)
     for (const id of ['front-axle', 'front-wheel', 'front-tyre'] as const) s().setFitted(id, false)
-    expect(s().job!.bar).toBe(0)
+    expect((s().job as Puncture).bar).toBe(0)
   })
 
   it('bubbles more the closer you look', () => {
     for (const random of [0, 0.5, 0.999]) {
-      const job = newJob('front', () => random)
+      const job = newJob('puncture', 'front', () => random) as Puncture
       expect(bubbling(job)).toBe(0)
       expect(bubbling({ ...job, search: job.hole - 15 })).toBeLessThan(bubbling({ ...job, search: job.hole + 5 }))
       expect(onSpot({ ...job, search: job.hole })).toBe(true)
@@ -74,10 +82,21 @@ describe('puncture job', () => {
     }
   })
 
+  it('is offered on the right cards', () => {
+    expect(jobFor('rear-tube')).toEqual({ kind: 'puncture', side: 'rear' })
+    expect(jobFor('front-pads')).toEqual({ kind: 'pads', side: 'front' })
+    for (const id of ['front-wheel', 'chain', 'saddle', 'front-caliper'] as const) expect(jobFor(id)).toBeNull()
+  })
+
   it('is saved, and a damaged one is dropped', () => {
-    const job = { ...newJob('rear'), found: true }
+    const job = { ...newJob('puncture', 'rear'), found: true }
     const base = { fitted: new Set(PART_IDS), mode: 'workshop' as const, guided: true, sound: false }
     expect(parse(format({ ...base, job }))!.job).toEqual(job)
-    for (const bad of [null, 1, {}, { side: 'middle' }, { side: 'front', hole: 'x' }]) expect(readJob(bad)).toBeNull()
+    const pads = { ...newJob('pads', 'front'), pushed: 2 }
+    expect(parse(format({ ...base, job: pads }))!.job).toEqual(pads)
+    // Saved before there was more than one repair.
+    const { kind: _, ...old } = job
+    expect(readJob(old)).toEqual(job)
+    for (const bad of [{ kind: 'pads', side: 'front' }, { ...job, kind: 'wheel' }, null, 1, {}, { side: 'middle' }, { side: 'front', hole: 'x' }]) expect(readJob(bad)).toBeNull()
   })
 })

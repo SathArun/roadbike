@@ -1,9 +1,18 @@
-import { LABELS, elements } from '../scene/labels'
+import { stage } from '../job'
+import { LABELS, elements, type LabelSet } from '../scene/labels'
 import { useBike } from '../store'
 
-/** Names over the picture in the brake demo. The scene moves them into place. */
+/** Which names belong on the picture now, if any. */
+export function labelSet(s: ReturnType<typeof useBike.getState>): LabelSet | null {
+  if (s.show === 'brake') return s.look
+  if (s.mode !== 'workshop' || !s.job?.side) return null
+  const { kind } = stage(s.job, s.fitted)
+  return kind === 'push' || kind === 'compare' ? `${kind}-${s.job.side}` : null
+}
+
+/** Names over the picture in close-ups. The scene moves them into place. */
 export function Labels() {
-  const look = useBike((s) => (s.show === 'brake' ? s.look : null))
+  const look = useBike(labelSet)
   if (!look) return null
   const slot = (text: string) => {
     const key = `${look} ${text}`

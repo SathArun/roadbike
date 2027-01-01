@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
-import { newJob, type Job, type Side } from './job'
+import { newJob, type Job, type JobKind, type Pads, type Puncture, type Side } from './job'
 import { PARTS, PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
@@ -20,9 +20,9 @@ export type Look = 'pads' | 'lever' | 'all'
 
 interface State extends Controls {
   job: Job | null
-  startJob: (side: Side | null) => void
+  startJob: (kind: JobKind, side: Side | null) => void
   /** Get on with the repair. */
-  repair: (change: Partial<Job>) => void
+  repair: (change: Partial<Omit<Puncture, 'kind'>> | Partial<Omit<Pads, 'kind'>>) => void
   endJob: () => void
   sound: boolean
   setSound: (sound: boolean) => void
@@ -88,9 +88,9 @@ export const useBike = create<State>((set, get) => {
       guide = { step: 'refit', target: PART_IDS.find((id) => s.fitted.has(id) && !fitted.has(id)) ?? null }
     } else if (guide?.step === 'refit' && more) guide = { step: 'end', target: null }
     // Opening the tyre lets the air out.
-    const open = s.job?.side && !(fitted.has(`${s.job.side}-tyre`) && fitted.has(`${s.job.side}-tube`))
+    const open = s.job?.kind === 'puncture' && s.job.side && s.job.bar > 0 && !(fitted.has(`${s.job.side}-tyre`) && fitted.has(`${s.job.side}-tube`))
     set({
-      ...(open && s.job!.bar > 0 && { job: { ...s.job!, bar: 0 } }),
+      ...(open && { job: { ...(s.job as Puncture), bar: 0 } }),
       fitted, history, guide, hinted: null, spoken: `${what} ${more ? 'back on' : 'off'}.`,
       goal: goalMet ? null : s.goal,
       aim: done ? 'apart' : fitted.size === 1 ? 'together' : asHinted ? s.aim : more ? 'together' : 'apart',
@@ -123,12 +123,12 @@ export const useBike = create<State>((set, get) => {
     guide: saved?.guided ? null : { step: 'turn', target: null },
     guided: saved?.guided ?? false,
     job: saved?.job ?? null,
-    startJob: (side) => {
+    startJob: (kind, side) => {
       if (get().guide) get().endGuide()
       get().endShow()
-      set({ job: newJob(side), mode: 'workshop', selected: null, message: null, goal: null, hinted: null })
+      set({ job: newJob(kind, side), mode: 'workshop', selected: null, message: null, goal: null, hinted: null })
     },
-    repair: (change) => set((s) => ({ job: s.job && { ...s.job, ...change } })),
+    repair: (change) => set((s) => ({ job: s.job && ({ ...s.job, ...change } as Job) })),
     endJob: () => set({ job: null, selected: null }),
     sound: saved?.sound ?? false,
     setSound: (sound) => set({ sound }),

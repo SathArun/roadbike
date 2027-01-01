@@ -101,10 +101,15 @@ export function listen() {
     if (!s.sound && was.sound) rub(0)
     if (s.message && s.message !== was.message && s.message.tone !== 'hint') play(s.message.tone === 'stop' ? 'blocked' : 'done')
     if (s.job && was.job) {
-      if (s.job.bar > was.job.bar) play('pump')
-      if (s.job.thornOut && !was.job.thornOut) play('off')
-      if ((s.job.found && !was.job.found) || (s.job.fixed && !was.job.fixed)) play('on')
-      if (s.fitted !== was.fitted && stage(s.job, s.fitted).kind === 'done' && stage(was.job, was.fitted).kind !== 'done') setTimeout(() => play('done'), 700)
+      if (s.job.kind === 'puncture' && was.job.kind === 'puncture') {
+        if (s.job.bar > was.job.bar) play('pump')
+        if (s.job.thornOut && !was.job.thornOut) play('off')
+        if ((s.job.found && !was.job.found) || (s.job.fixed && !was.job.fixed)) play('on')
+      } else if (s.job.kind === 'pads' && was.job.kind === 'pads') {
+        if (s.job.pushed > was.job.pushed) play('floor')
+        if ((s.job.chosen && !was.job.chosen) || s.job.firm > was.job.firm) play('on')
+      }
+      if (stage(s.job, s.fitted).kind === 'done' && stage(was.job, was.fitted).kind !== 'done') setTimeout(() => play('done'), 700)
     }
     if (s.show === 'gears' && (s.cog !== was.cog || s.ring !== was.ring) && was.show) play('shift')
   })

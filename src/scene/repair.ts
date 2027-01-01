@@ -1,11 +1,13 @@
 import * as THREE from 'three'
 import { WHEEL_R } from '../geometry'
-import { FULL, bubbling, type Job, type Side, type Stage } from '../job'
+import { FULL, PUSHES, SQUEEZES, bubbling, leverFor, type Job, type Side, type Stage } from '../job'
 import { PARTS, type PartId } from '../parts'
+import { model } from './models'
+import { blade } from './motion'
 import type { Rig } from './rig'
 import { COLOURS, box, collar, hose, rod, weld, type Solid } from './shapes'
 
-/** What the puncture job adds to the bike: bubbles, a thorn, a patch and a pump. */
+/** What the repairs add to the bike, such as a thorn, a pump, worn pads and a tyre lever. */
 /** Middle of the thorn, from the middle of the wheel. */
 export const THORN_R = WHEEL_R + 0.005
 const TUBE_R = 0.3195, TUBE = 0.0088
@@ -58,7 +60,38 @@ function makePump() {
   return { group, handle }
 }
 
+/** Share of a pad's face left when it is worn out. */
+const WORN = 0.22
+/** How far each piston sticks out over worn pads, and how far back it is pushed. The second is drawn larger than life. */
+const FOLLOWED = 0.002, BACK = 0.0024
+/** Which way each caliper opens, as an angle round the wheel's axis. */
+export const OPENS: Record<Side, number> = { front: -0.25, rear: Math.PI - 1.2 }
+/** New pads lie this far from the old ones, with room for a finger between. */
+export const NEW_PADS: Record<Side, number> = { front: -0.055, rear: 0.055 }
+
+/** A plastic tyre lever. Twisting its flat end between the pads forces them apart. */
+function makeLever() {
+  const tool = new THREE.Group().add(...meshes([
+    box('red', [0.045, 0, 0], [0.11, 0.0115, 0.0022]), box('red', [0.125, 0, 0], [0.06, 0.017, 0.007]),
+  ]))
+  const group = quiet(new THREE.Group().add(tool), false)
+  group.visible = false
+  return { group, tool }
+}
+
+function newPads(side: Side) {
+  const group = quiet(new THREE.Group().add(...model(`${side}-pads`).solids.map(({ g, c }) => new THREE.Mesh(g, new THREE.MeshStandardMaterial(COLOURS[c])))))
+  group.visible = false
+  return group
+}
+
 export class Repair {
+  readonly lever = makeLever()
+  readonly fresh = { front: newPads('front'), rear: newPads('rear') }
+  /** How far the pistons are out, in millimetres from where they normally sit. */
+  readonly out = { front: 0, rear: 0 }
+  private pull = 0
+  private firm = 0
   readonly tube = { front: onTube(), rear: onTube() }
   readonly tyre = { front: inTyre(), rear: inTyre() }
   readonly pump = makePump()
@@ -71,12 +104,14 @@ export class Repair {
   private first = true
 
   /** Called once for every picture. */
-  update(job: Job | null, at: Stage | null, rig: Rig, dt: number, time: number) {
+  update(any: Job | null, at: Stage | null, rig: Rig, dt: number, time: number) {
+    const job = any?.kind === 'puncture' ? any : null, pads = any?.kind === 'pads' ? any : null
     this.busy = false
     // Opening a saved repair: start as it was left, without replaying it.
     if (this.first) {
       this.pulled = job?.thornOut ? 1 : 0
       this.bar = job?.bar ?? 0
+      this.firm = pads?.firm ?? 0
     }
     const snap = rig.calm || this.first
     this.first = false
@@ -138,6 +173,54 @@ export class Repair {
     this.bar = job?.bar ?? 0
     this.stroke = near(this.stroke, 0, 0.45)
     handle.position.y = 0.16 - Math.sin(Math.PI * this.stroke) * 0.15
+
+    // --- brake pads ---
+    this.lever.group.visible = false
+    for (const side of SIDES) {
+      const mine = workshop && pads?.side === side ? pads : null
+      const id = `${side}-pads` as PartId
+      // Squeezing the lever at the end brings them out to meet the new pads.
+      const goal = !mine ? 0 : mine.chosen ? -BACK * (1 - mine.firm / SQUEEZES) : FOLLOWED - (FOLLOWED + BACK) * (mine.pushed / PUSHES)
+      this.out[side] = near(this.out[side], goal * 1000, 0.3)
+      const out = this.out[side] / 1000, thick = mine && !mine.chosen ? WORN : 1
+      // The demos move these pieces themselves.
+      if (!rig.motion.active) {
+        for (const [name, s] of [['left', -1], ['right', 1]] as const) {
+          rig.pieces.get(`${side}-caliper:${name}`)?.matrix.makeTranslation(0, 0, -s * out)
+          const z = rig.body(id).mode === 'free' ? 0 : -s * out
+          rig.pieces.get(`${id}:${name}`)?.matrix.makeTranslation(0, 0, z)
+          // Wears away from the disc's side, and stays on its plate.
+          rig.pieces.get(`${id}:${name}-face`)?.matrix.makeScale(1, 1, thick).setPosition(0, 0, s * 0.0041 * (1 - thick) + z)
+        }
+      }
+      const { group, tool } = this.lever
+      if (mine && at?.kind === 'push') {
+        const { pos, quat } = rig.shown.get(`${side}-caliper`)!
+        group.visible = true
+        group.position.copy(pos)
+        group.quaternion.copy(quat).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), OPENS[side]))
+        // Twisted just enough for its edges to touch both pads.
+        const gap = 2 * (0.0041 - 0.0026 * (rig.body(id).mode === 'free' ? 0 : thick) - out)
+        tool.rotation.x = Math.asin(Math.min(1, Math.max(0, gap - 0.0022) / 0.0115))
+      }
+      const fresh = this.fresh[side]
+      fresh.visible = mine !== null && at?.kind === 'compare' && !rig.body(id).steps.length
+      if (fresh.visible) {
+        const { pos, quat } = rig.floorPose(id)
+        fresh.position.copy(pos).setX(pos.x + NEW_PADS[side])
+        fresh.quaternion.copy(quat)
+      }
+    }
+    if (pads && pads.firm > this.firm) this.pull = 1
+    this.firm = pads?.firm ?? 0
+    this.pull = near(this.pull, 0, 0.6)
+    if (!rig.motion.active) {
+      for (const side of SIDES) {
+        // The first squeezes only take up the gap, so the lever goes a long way.
+        const reach = workshop && pads?.side === side ? [1, 1, 0.8, 0.62, 0.45][this.firm] : 0
+        rig.pieces.get(`${leverFor(side)}:blade`)?.matrix.copy(blade(reach * Math.sin(Math.PI * this.pull)))
+      }
+    }
   }
 
   /** The thorn, in the world. */

@@ -179,10 +179,11 @@ const caliper = (turn: number): Solid[] => [
   // The pistons that push the pads, hidden inside the body.
   ...SIDES.flatMap((s) => piece(s < 0 ? 'left' : 'right', [rod('metal', [0, 0, s * 0.0057], [0, 0, s * 0.0135], 0.0098)])),
 ]
-const pads = (turn: number): Solid[] => SIDES.flatMap((s) => piece(s < 0 ? 'left' : 'right', [
-  box('copper', [0, 0, s * 0.0028], [0.022, 0.022, 0.0026], turn),
-  box('metal', [0, 0, s * 0.0049], [0.026, 0.038, 0.0016], turn),
-]))
+/** Each pad is a steel plate with a face that wears away. */
+const pads = (turn: number): Solid[] => SIDES.flatMap((s) => [
+  ...piece(s < 0 ? 'left-face' : 'right-face', [box('copper', [0, 0, s * 0.0028], [0.022, 0.022, 0.0026], turn)]),
+  ...piece(s < 0 ? 'left' : 'right', [box('metal', [0, 0, s * 0.0049], [0.026, 0.038, 0.0016], turn)]),
+])
 
 const bottomBracket = (): Solid[] => [
   ...SIDES.flatMap((s) => [

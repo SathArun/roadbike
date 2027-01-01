@@ -99,8 +99,24 @@ async function audit(name, options) {
   await page.click('#new-tube')
   for (let i = 0; i < 2; i++) { await page.click('#act'); await still() }
   await check('job: pump')
+  await page.click('#stop-job')
+  await page.click('#rebuild'); await still()
+  await page.evaluate(() => window.__bike.store.getState().select(null))
+  await page.click('#job-pads')
+  await check('pads: choose')
+  await page.click('#job-front')
+  for (let i = 0; i < 2; i++) { await page.click('#act'); await still() }
+  await check('pads: push')
+  for (let i = 0; i < 3; i++) await page.click('#push')
+  await page.click('#act'); await still()
+  await check('pads: compare')
+  await page.click('#metal')
+  for (let i = 0; i < 3; i++) { await page.click('#act'); await still() }
+  await check('pads: squeeze')
+  for (let i = 0; i < 4; i++) await page.click('#squeeze-lever')
+  await check('pads: done')
   assert.deepEqual(problems, [])
-  return 'no problems on 15 screens'
+  return 'no problems on 20 screens'
 }
 
 /** Read about a part, take one off, put it back, and run a demo, without a pointer. */
@@ -168,7 +184,11 @@ async function keyboard() {
   for (let i = 0; i < 5; i++) await press('pump')
   await press('act'); await press('act')
   await page.waitForFunction(() => document.querySelector('h2').textContent === 'Fixed! Ready to ride')
-  return 'whole session and a repair by keyboard'
+  await press('stop-job')
+  await press('job-pads'); await press('job-rear')
+  for (const id of ['act', 'act', 'push', 'push', 'push', 'act', 'resin', 'act', 'act', 'act', ...Array(4).fill('squeeze-lever')]) await press(id)
+  await page.waitForFunction(() => document.querySelector('h2').textContent === 'Done! Now bed them in')
+  return 'whole session and both repairs by keyboard'
 }
 
 async function sound() {

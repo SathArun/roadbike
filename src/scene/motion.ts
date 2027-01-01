@@ -186,13 +186,17 @@ export class Motion {
       'rear-derailleur:guide': about(JOCKEY.guide, roll, across),
       'rear-derailleur:tension': cage.clone().multiply(about(JOCKEY.tension, -roll)),
       'front-derailleur:cage': move(0, 0, mix(RINGS.small.z, RINGS.big.z, this.ring) - RINGS.big.z),
-      'left-lever:blade': about([0.058, 0.016], -0.34 * this.squeeze),
+      'left-lever:blade': blade(this.squeeze),
       'front-pads:left': move(0, 0, -pad), 'front-pads:right': move(0, 0, pad),
+      'front-pads:left-face': move(0, 0, -pad), 'front-pads:right-face': move(0, 0, pad),
       'front-caliper:left': move(0, 0, -pad), 'front-caliper:right': move(0, 0, pad),
     }
   }
 }
 const Z = new THREE.Vector3(0, 0, 1)
+/** A brake lever's blade, pulled this far towards the bar. */
+export const blade = (pull: number) =>
+  new THREE.Matrix4().makeTranslation(0.058, 0.016, 0).multiply(new THREE.Matrix4().makeRotationZ(-0.34 * pull)).multiply(new THREE.Matrix4().makeTranslation(-0.058, -0.016, 0))
 
 /** How far one turn of the pedals takes the bike, in metres. */
 export const metresPerTurn = (ring: 0 | 1, cog: number, wheel: number) =>

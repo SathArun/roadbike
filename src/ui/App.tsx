@@ -11,7 +11,7 @@ import { SHOWS, ShowPanel } from './ShowPanel'
 import { toHeading } from './focus'
 import { JobPanel } from './JobPanel'
 import { Labels } from './Labels'
-import { jobSide } from '../job'
+import { jobFor } from '../job'
 import { ToolIcon } from './ToolIcon'
 
 function hasWebGL() {
@@ -98,7 +98,7 @@ function ExplorePanel() {
   const part = PARTS[selected]
   const c = card(part.card)
   const working = showFor(selected)
-  const side = jobSide(selected)
+  const repair = jobFor(selected)
   return (
     <>
       <Spread />
@@ -116,7 +116,7 @@ function ExplorePanel() {
         <h3>How it comes off</h3><p>{c.off}</p>
         <div className="tool"><ToolIcon tool={c.tool.icon} /><p>{c.tool.name}</p></div>
         {c.care && <div className="care"><h3>Take care</h3><p>{c.care}</p></div>}
-        {side && <p><button id="card-job" className="main" onClick={() => actions.startJob(side)}>Learn to fix a puncture</button></p>}
+        {repair && <p><button id="card-job" className="main" onClick={() => actions.startJob(repair.kind, repair.side)}>{repair.kind === 'pads' ? 'Learn to change the pads' : 'Learn to fix a puncture'}</button></p>}
         {part.travelsWith && <button className="main" onClick={() => setMode('workshop')}>Try it in the workshop</button>}
       </div>
     </>
@@ -162,7 +162,7 @@ function WorkshopPanel() {
           <>
             <h2>Pull the bike apart</h2>
             <p>Drag a part off, then drag it back. Some are blocked until others come off. Or learn a real repair:</p>
-            <div className="do"><button id="job" className="main" onClick={() => actions.startJob(null)}>Fix a puncture</button></div>
+            <div className="do"><button id="job" className="main" onClick={() => actions.startJob('puncture', null)}>Fix a puncture</button><button id="job-pads" className="main" onClick={() => actions.startJob('pads', null)}>New brake pads</button></div>
           </>
         )}
       </div>

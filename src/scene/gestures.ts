@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { PARTS, REMOVABLE, type PartId } from '../parts'
 import { dragTarget, whyBlocked } from '../rules'
-import { stage } from '../job'
+import { PUSHES, SQUEEZES, leverFor, stage } from '../job'
 import { useBike } from '../store'
 import { THORN_R, aroundTube, spotOnFloor } from './repair'
 import type { CameraRig } from './camera'
@@ -133,7 +133,7 @@ export class Gestures {
     this.fingers.delete(e.pointerId)
     const m = this.mode
     // Tapping parts is for reading about them, not for stopping a demo by accident.
-    if (m.is === 'pending') { if (!this.pullThorn(m.start) && !useBike.getState().show) useBike.getState().select(m.hit) }
+    if (m.is === 'pending') { if (!this.mend(m.start, m.hit) && !useBike.getState().show) useBike.getState().select(m.hit) }
     else if (m.is === 'orbit') useBike.getState().turned()
     else if (m.is === 'slide') this.putDown()
     else if (m.is === 'free') this.drop(m)
@@ -168,11 +168,11 @@ export class Gestures {
     this.wake()
   }
 
-  // --- mending a puncture -------------------------------------------------
+  // --- repairs ------------------------------------------------------------
 
   private repairing() {
     const { job, fitted, mode } = useBike.getState()
-    return job?.side && mode === 'workshop' ? { side: job.side, hole: job.hole, kind: stage(job, fitted).kind } : null
+    return job?.side && mode === 'workshop' ? { job, side: job.side, kind: stage(job, fitted).kind } : null
   }
 
   /** Move the sponge to the finger. To begin with, the finger has to be on the tube. */
@@ -189,12 +189,26 @@ export class Gestures {
     return true
   }
 
-  private pullThorn(p: P) {
+  /** A tap that does the current step of a repair, in place of its button. */
+  private mend(p: P, hit: Hit) {
     const r = this.repairing()
-    if (r?.kind !== 'thorn') return false
-    const s = this.toScreen(spotOnFloor(`${r.side}-tyre`, r.hole, THORN_R))
-    if (Math.hypot(s.x - p.x, s.y - p.y) > 48) return false
-    useBike.getState().repair({ thornOut: true })
+    if (!r) return false
+    const { job, side, kind } = r
+    const { repair } = useBike.getState()
+    if (job.kind === 'puncture') {
+      if (kind !== 'thorn') return false
+      const s = this.toScreen(spotOnFloor(`${side}-tyre`, job.hole, THORN_R))
+      if (Math.hypot(s.x - p.x, s.y - p.y) > 48) return false
+      repair({ thornOut: true })
+      return true
+    }
+    if (kind === 'push') {
+      // Everything else is hidden, so a tap on it means nothing.
+      if (hit === `${side}-caliper` || hit === `${side}-pads`) repair({ pushed: Math.min(PUSHES, job.pushed + 1) })
+      return true
+    }
+    if (kind !== 'squeeze' || hit !== leverFor(side)) return false
+    repair({ firm: Math.min(SQUEEZES, job.firm + 1) })
     return true
   }
 
@@ -203,7 +217,8 @@ export class Gestures {
   private begin(m: Extract<Mode, { is: 'pending' }>, p: P) {
     const { mode, fitted, select, say, hush } = useBike.getState()
     const part = m.hit && dragTarget(m.hit, fitted)
-    if (mode === 'explore' || !part || PARTS[part].travelsWith === null) {
+    // While the pistons are shown, parts are hidden and could be dragged by accident.
+    if (mode === 'explore' || this.repairing()?.kind === 'push' || !part || PARTS[part].travelsWith === null) {
       this.mode = { is: 'orbit', id: m.id, last: p }
       return
     }
@@ -336,7 +351,7 @@ export class Gestures {
    * is what you get, unless only its edge was near.
    */
   pick(p: P, touch: boolean): Hit {
-    const { mode, fitted } = useBike.getState()
+    const { mode, fitted, job } = useBike.getState()
     const workshop = mode === 'workshop'
     const reach = touch ? 24 : 14
     const direct = this.cast(p)
@@ -355,6 +370,9 @@ export class Gestures {
         }
       }
     }
+    // The pads sit inside the caliper, so when it's time to take them out, that is what you can touch.
+    const at = workshop && job ? stage(job, fitted) : null
+    if (at?.kind === 'move' && !at.on && at.part.endsWith('-pads') && under === at.part.replace('pads', 'caliper')) return at.part
     // Reading about a part: what you touched is what you meant.
     if (!workshop && direct) return direct
 

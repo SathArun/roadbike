@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { BB, FRONT_AXLE, LIFT, REAR_AXLE, SEAT_UP } from '../geometry'
 import { PARTS, PART_IDS, type PartId } from '../parts'
-import { bubbling, stage, type Side } from '../job'
+import { bubbling, leverFor, stage, type JobKind, type Side } from '../job'
 import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
@@ -11,10 +11,11 @@ import { Gestures } from './gestures'
 import { liveChain, quickLinkAt } from './chain'
 import { hoses, model, slackChain } from './models'
 import { BITE, LIT } from './motion'
-import { Repair, spotOnFloor } from './repair'
+import { NEW_PADS, Repair, spotOnFloor } from './repair'
 import { Quality, levelsFor } from './quality'
 import { play, rub } from '../sound'
 import { placeLabels } from './labels'
+import { labelSet } from '../ui/Labels'
 import { Rig } from './rig'
 import { COLOURS, type Solid } from './shapes'
 
@@ -121,9 +122,9 @@ export const actions = {
     cam?.home(everything())
     wake()
   },
-  startJob(side: Side | null) {
+  startJob(kind: JobKind, side: Side | null) {
     gestures?.cancelAll()
-    useBike.getState().startJob(side)
+    useBike.getState().startJob(kind, side)
     if (side && useBike.getState().fitted.size < PART_IDS.length) actions.rebuild()
     else actions.resetView()
   },
@@ -134,7 +135,7 @@ export const actions = {
     if (!cam || !job?.side || !at || mode !== 'workshop') return false
     const id = (what: string) => `${job.side}-${what}` as PartId
     const near = (part: PartId, r: number) => {
-      const p = spotOnFloor(part, job.hole)
+      const p = spotOnFloor(part, job.kind === 'puncture' ? job.hole : 0)
       return corners(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(r, 0.02, r)))
     }
     cam.bottom = 60
@@ -144,6 +145,19 @@ export const actions = {
     else if (at.kind === 'pump' && !useBike.getState().fitted.has(id('wheel'))) {
       const [x, z] = PARTS[id('wheel')].floor.at
       cam.watch([...finalCorners(id('wheel')), new THREE.Vector3(x, 0.5, z - 0.49), new THREE.Vector3(x, 0, z - 0.53)], 0.5, 0.62, now)
+    } else if (at.kind === 'push') {
+      // Looking into the open side of the caliper.
+      const middle = rig.finalBounds(id('caliper'), useBike.getState().fitted).getCenter(new THREE.Vector3())
+      cam.watch(corners(new THREE.Box3().setFromCenterAndSize(middle, new THREE.Vector3(0.03, 0.042, 0.062))), job.side === 'front' ? 1.45 : -1.45, 0.6, now)
+    } else if (at.kind === 'compare') {
+      const old = finalCorners(id('pads')), shift = new THREE.Vector3(NEW_PADS[job.side], 0, 0)
+      cam.watch([...old, ...old.map((p) => p.clone().add(shift))], 0.2, 0.3, now)
+    } else if (at.kind === 'squeeze') cam.watch(finalCorners(leverFor(job.side)), job.side === 'front' ? Math.PI + 0.35 : -0.35, 0.12, now)
+    else if (at.kind === 'move' && at.part === id('pads')) {
+      // From the brake's side of the bike, with both the brake and the floor in view. The frame hides it from the other.
+      const [x, z] = PARTS[at.part].floor.at
+      const spot = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, 0.01, z), new THREE.Vector3(0.1, 0.02, 0.1))
+      cam.watch([...corners(spot), ...finalCorners(id('caliper'))], PADS_FROM[job.side][0], PADS_FROM[job.side][1], now)
     } else return false
     wake()
     return true
@@ -265,6 +279,12 @@ function Chain() {
 }
 
 const HOSES = hoses()
+/** Out of the way in close-ups. */
+const STAND = new THREE.Group()
+/** Where to stand to reach each brake: round the bike, and up. */
+const PADS_FROM: Record<Side, [number, number]> = { front: [Math.PI - 0.5, 0.35], rear: [Math.PI + 0.5, 0.35] }
+/** How long to stay after a step of a repair, to see it done, such as the patch going on. */
+const PAUSE: Record<string, number> = { 'thorn fix': 700, 'fix move': 1300, 'push pads': 900, 'compare pads': 1100, 'pads compare': 500, 'pads move': 1000, 'squeeze done': 900 }
 
 function Bike() {
   const { camera, gl, scene, size, invalidate, setDpr } = useThree()
@@ -347,7 +367,12 @@ function Bike() {
 
   // Follow the repair from step to step, and stand back again afterwards.
   const job = useBike((s) => s.job)
-  const jobKind = useBike((s) => (s.job && s.mode === 'workshop' ? stage(s.job, s.fitted).kind : null))
+  const jobKind = useBike((s) => {
+    if (!s.job || s.mode !== 'workshop') return null
+    const at = stage(s.job, s.fitted)
+    // Moving the pads has a view of its own.
+    return s.job.kind === 'pads' && at.kind === 'move' && at.part === `${s.job.side}-pads` ? 'pads' : at.kind
+  })
   const before = useRef<typeof jobKind>(null)
   const closeUp = useRef(false)
   useEffect(() => {
@@ -358,8 +383,7 @@ function Bike() {
       if (closeUp.current && !watching && mode === 'workshop') actions.resetView()
       closeUp.current = watching
     }
-    // Long enough to see the thorn come out, or the patch go on.
-    const wait = was === 'thorn' && jobKind === 'fix' ? 700 : was === 'fix' && jobKind === 'move' ? 1300 : 0
+    const wait = PAUSE[`${was} ${jobKind}`] ?? 0
     if (!wait) return look()
     const t = setTimeout(look, wait)
     return () => clearTimeout(t)
@@ -389,7 +413,9 @@ function Bike() {
       o.castShadow = !fade
     })
     const reading = mode === 'explore' && selected !== null
+    const pushing = jobKind === 'push' ? job!.side! : null
     const opacity = (id: PartId) => {
+      if (pushing) return id === `${pushing}-pads` ? 1 : id === `${pushing}-caliper` ? 0.3 : 0
       // See through the caliper, to what is happening inside.
       if (show && LIT[show].includes(id)) return 1
       if (show === 'brake' && id === 'front-caliper') return look === 'pads' ? 0.22 : 0.3
@@ -402,15 +428,17 @@ function Bike() {
       paint(object, opacity(id), glow)
     }
     // The pistons stay solid inside the see-through caliper.
-    if (show === 'brake') for (const side of ['left', 'right']) paint(rig.pieces.get(`front-caliper:${side}`)!, 1, null)
+    const open = show === 'brake' ? 'front' : pushing
+    if (open) for (const side of ['left', 'right']) paint(rig.pieces.get(`${open}-caliper:${side}`)!, 1, null)
     hoseRefs.current.forEach((h, i) => {
       // In the brake demo, blue stands for the fluid being pushed along.
       const front = show === 'brake' && i === 0
-      if (h) paint(h, front ? 1 : show || reading ? 0.13 : 1, front ? '#2f7bff' : null)
+      if (h) paint(h, pushing ? (i === (pushing === 'front' ? 0 : 1) ? 1 : 0) : front ? 1 : show || reading ? 0.13 : 1, front ? '#2f7bff' : null)
     })
     invalidate()
     // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
-  }, [selected, blockers, mode, fitted, show, look, invalidate])
+    // `job` itself changes too often, and only its side matters here.
+  }, [selected, blockers, mode, fitted, show, look, jobKind, job?.side, invalidate])
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 1 / 20)
@@ -457,17 +485,18 @@ function Bike() {
     if (rig.motion.active && clicks > turnedBy.current && speed.wheel > speed.cassette) play('tick')
     turnedBy.current = clicks
     // Brake pads rubbing, or air getting out.
-    const leaking = mending && at?.kind === 'find' && useBike.getState().mode === 'workshop'
+    const leaking = mending?.kind === 'puncture' && at?.kind === 'find' && useBike.getState().mode === 'workshop'
     rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), leaking ? bubbling(mending) * 0.7 : 0))
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
-    const { show: showing, look: looking } = useBike.getState()
+    const { show: showing } = useBike.getState()
+    STAND.visible = at?.kind !== 'push' || useBike.getState().mode !== 'workshop'
     for (const { side, mesh } of FLUID) {
       const from = 0.0134 + rig.motion.pad, to = 0.0195
       mesh.visible = showing === 'brake'
       mesh.scale.z = to - from
       mesh.position.z = side * (from + to) / 2
     }
-    placeLabels(showing === 'brake' ? looking : null, rig, (p) => g.toScreen(p), size.width, size.height)
+    placeLabels(labelSet(useBike.getState()), showing ? rig.motion.pad : mending?.side ? -repair.out[mending.side] / 1000 : 0, rig, (p) => g.toScreen(p), size.width, size.height)
     if (showing === 'brake') {
       hoseRefs.current[0]?.traverse((o) => {
         const m = (o as THREE.Mesh).material
@@ -507,7 +536,7 @@ function Bike() {
     const told = now.message?.parts ?? (next ? [next] : [])
     // A part in your hand needs no pointing out.
     const circled = told.filter((id) => id !== rig.held).map((id) => rig.bounds(id).getCenter(new THREE.Vector3()))
-    if (now.mode === 'workshop' && at?.kind === 'thorn' && mending?.side) circled.push(repair.thornAt(mending.side, mending.hole, rig))
+    if (now.mode === 'workshop' && at?.kind === 'thorn' && mending?.kind === 'puncture' && mending.side) circled.push(repair.thornAt(mending.side, mending.hole, rig))
     RINGS.forEach((ring, i) => {
       const spot = circled[i]
       ring.visible = spot !== undefined
@@ -529,6 +558,9 @@ function Bike() {
       {RINGS.map((ring, i) => <primitive key={i} object={ring} />)}
       {PART_IDS.map((id) => <PartModel key={id} id={id} />)}
       <primitive object={repair.pump.group} />
+      <primitive object={repair.lever.group} />
+      <primitive object={repair.fresh.front} />
+      <primitive object={repair.fresh.rear} />
       {HOSES.map(({ solids }, i) => (
         <group key={i} position-y={LIFT} ref={(o) => { hoseRefs.current[i] = o }}><Solids of={solids} /></group>
       ))}
@@ -539,14 +571,14 @@ function Bike() {
 function Stand() {
   const top = BB[1] + LIFT - 0.027
   return (
-    <group>
+    <primitive object={STAND}>
       <mesh position={[0, top / 2, 0]} castShadow>
         <cylinderGeometry args={[0.014, 0.018, top, 20]} /><meshStandardMaterial color="#ffffff" roughness={0.5} />
       </mesh>
       <mesh position={[0, 0.008, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.15, 0.155, 0.016, 48]} /><meshStandardMaterial color="#ffffff" roughness={0.5} />
       </mesh>
-    </group>
+    </primitive>
   )
 }
 
