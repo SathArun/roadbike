@@ -62,3 +62,21 @@ card. See ADR-002.
 **Brake close-up, after feedback that it wasn't clear:** everything but the brake is
 hidden, parts are named with labels, fluid is shown behind the pistons, and the gap is
 drawn about eight times its real size.
+
+# Milestone 4: polish
+
+**Built**
+- Seat clamp and quick link come undone before the part moves. From the button, the
+  camera moves in to show it. When dragging, they undo as the part is taken hold of.
+- Sound (`src/sound.ts`): generated in the browser, off by default, choice remembered.
+- Automatic quality (`src/scene/quality.ts`): four levels of sharpness and shadows. It
+  only steps down, and steps back if that didn't help, so a phone's 30 fps battery
+  saver doesn't cost picture quality. Starts at its best on each visit.
+- Keyboard: arrows turn, plus and minus zoom, Escape steps back. Moves are announced,
+  and the focus goes to the heading when the button just pressed disappears.
+- The picture is redrawn if the phone threw it away in the background.
+
+**Accessibility check** (`npm run access`): axe on 9 screens at 3 sizes, a whole session
+by keyboard, and sound. Found and fixed: demo text that couldn't be scrolled by keyboard.
+One rule is replaced by a direct check, because axe counts buttons behind an open dialog.
+Not done: trying it with a real screen reader such as VoiceOver or TalkBack.

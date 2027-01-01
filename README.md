@@ -16,6 +16,7 @@ npm install
 npm run dev      # also prints an address to open on a phone on the same Wi-Fi
 npm test         # part order, shapes and floor layout
 npm run e2e      # real touch events on emulated phones (needs Playwright)
+npm run access   # accessibility audit, keyboard-only session, sound
 npm run build    # one self-contained file: dist/index.html
 ```
 
@@ -26,6 +27,8 @@ npm run build    # one self-contained file: dist/index.html
 | `src/rules.ts` | What can move, and why not |
 | `src/hints.ts` | What to do next |
 | `src/save.ts` | Saved progress |
+| `src/sound.ts` | Sounds, made in the browser |
+| `src/scene/quality.ts` | Lowers picture quality on slow devices |
 | `src/scene/gestures.ts` | All touch and mouse handling |
 | `src/scene/rig.ts` | Where each part is, and its animation |
 | `src/scene/motion.ts` | How moving parts drive each other in the demos |

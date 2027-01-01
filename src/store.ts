@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
-import { PART_IDS, type GroupId, type PartId } from './parts'
+import { PARTS, PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
 import { COG } from './scene/chain'
@@ -18,6 +18,10 @@ interface Guide { step: GuideStep; target: PartId | null }
 export type Look = 'pads' | 'lever' | 'all'
 
 interface State extends Controls {
+  sound: boolean
+  setSound: (sound: boolean) => void
+  /** What just changed, for screen readers. */
+  spoken: string
   look: Look
   fitted: Fitted
   /** Earlier states, newest last. */
@@ -68,12 +72,14 @@ export const useBike = create<State>((set, get) => {
     const asHinted = s.hinted !== null && fitted.has(s.hinted.id) === s.hinted.on
     const goalMet = s.goal !== null && fitted.has(s.goal.id) === s.goal.on
     const done = fitted.size === PART_IDS.length
+    const moved = PART_IDS.filter((id) => fitted.has(id) !== s.fitted.has(id))
+    const what = moved.length === 1 ? PARTS[moved[0]].name : `${moved.length} parts`
     let guide = s.guide
     if (guide?.step === 'pull' && !more) {
       guide = { step: 'refit', target: PART_IDS.find((id) => s.fitted.has(id) && !fitted.has(id)) ?? null }
     } else if (guide?.step === 'refit' && more) guide = { step: 'end', target: null }
     set({
-      fitted, history, guide, hinted: null,
+      fitted, history, guide, hinted: null, spoken: `${what} ${more ? 'back on' : 'off'}.`,
       goal: goalMet ? null : s.goal,
       aim: done ? 'apart' : fitted.size === 1 ? 'together' : asHinted ? s.aim : more ? 'together' : 'apart',
       message: done && more && !guide && s.fitted.size < PART_IDS.length - 1
@@ -104,6 +110,9 @@ export const useBike = create<State>((set, get) => {
     goal: null,
     guide: saved?.guided ? null : { step: 'turn', target: null },
     guided: saved?.guided ?? false,
+    sound: saved?.sound ?? false,
+    setSound: (sound) => set({ sound }),
+    spoken: '',
     show: null,
     pedalling: false,
     ring: 1,
@@ -188,5 +197,5 @@ export const useBike = create<State>((set, get) => {
 })
 
 useBike.subscribe((s, was) => {
-  if (s.fitted !== was.fitted || s.mode !== was.mode || s.guided !== was.guided) save(s)
+  if (s.fitted !== was.fitted || s.mode !== was.mode || s.guided !== was.guided || s.sound !== was.sound) save(s)
 })

@@ -8,6 +8,7 @@ import { useBike, type Mode } from '../store'
 import { Guide } from './Guide'
 import { Finder } from './Finder'
 import { SHOWS, ShowPanel } from './ShowPanel'
+import { toHeading } from './focus'
 import { Labels } from './Labels'
 import { ToolIcon } from './ToolIcon'
 
@@ -173,6 +174,25 @@ function WorkshopPanel() {
   )
 }
 
+/** Arrow keys and plus or minus, for anyone not using touch or a mouse. */
+const KEYS: Record<string, () => void> = {
+  ArrowLeft: () => actions.turn(-40, 0), ArrowRight: () => actions.turn(40, 0),
+  ArrowUp: () => actions.turn(0, -40), ArrowDown: () => actions.turn(0, 40),
+  '+': () => actions.zoom(1.2), '=': () => actions.zoom(1.2), '-': () => actions.zoom(1 / 1.2),
+}
+
+function SoundButton() {
+  const { sound, setSound } = useBike()
+  return (
+    <button id="sound" aria-label="Sound" aria-pressed={sound} title={sound ? 'Turn sound off' : 'Turn sound on'} onClick={() => setSound(!sound)}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor" />
+        {sound ? <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4" /> : <path d="M16 9.5l5 5M21 9.5l-5 5" />}
+      </svg>
+    </button>
+  )
+}
+
 export function App() {
   const [webgl] = useState(hasWebGL)
   const [finding, setFinding] = useState(false)
@@ -183,6 +203,13 @@ export function App() {
   const talking = useBike((s) => s.message !== null)
   useEffect(() => {
     const undo = (e: KeyboardEvent) => {
+      // Escape steps back out of whatever is open. The parts list closes itself.
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+        const s = useBike.getState()
+        if (s.guide) s.endGuide()
+        else if (s.show) s.endShow()
+        else s.select(null)
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && useBike.getState().mode === 'workshop' && !(e.target instanceof HTMLInputElement)) {
         e.preventDefault()
         actions.undo()
@@ -191,13 +218,21 @@ export function App() {
     window.addEventListener('keydown', undo)
     return () => window.removeEventListener('keydown', undo)
   }, [])
-  const pick = (id: PartId) => { select(id); actions.find(id) }
+  const pick = (id: PartId) => { select(id); actions.find(id); setTimeout(() => toHeading(true)) }
+  // When the button someone pressed goes away, carry on from the new heading.
+  const { selected, show, fitted, spoken } = useBike()
+  useEffect(() => { toHeading() }, [mode, selected, show, fitted, guide])
   return (
     <main className={closeUp ? `${mode} close-up` : mode}>
-      <div className="stage" role="img" aria-label="3D road bike on a stand. Use Find a part to reach every part without dragging.">
+      <div
+        className="stage" role="application" tabIndex={0}
+        aria-label="3D road bike on a stand. Arrow keys turn it, plus and minus zoom. Use Find a part to reach every part."
+        onKeyDown={(e) => { if (!e.ctrlKey && !e.metaKey && KEYS[e.key]) { e.preventDefault(); KEYS[e.key]() } }}
+      >
         {webgl ? <Guard><Scene /></Guard> : <NoScene />}
         <Labels />
       </div>
+      <p className="unseen" role="status">{spoken}</p>
       <header>
         <h1>Road bike workshop</h1>
         <Modes />
@@ -207,8 +242,9 @@ export function App() {
         {/* A message takes the place of these for a moment, so it never hides the bike. */}
         {talking ? null : guide ? <Guide /> : (
           <div className="view">
-            <button id="find" onClick={() => setFinding(true)}>Find a part</button>
+            <button id="find" aria-label="Find a part" onClick={() => setFinding(true)}>Find<i> a part</i></button>
             <button id="guide" aria-label="Show the guide" title="Show the guide" onClick={useBike.getState().startGuide}>?</button>
+            <SoundButton />
             <span />
             <button id="view" onClick={actions.resetView}>Reset view</button>
           </div>

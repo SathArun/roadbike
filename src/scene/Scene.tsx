@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { BB, FRONT_AXLE, LIFT, REAR_AXLE } from '../geometry'
+import { BB, FRONT_AXLE, LIFT, REAR_AXLE, SEAT_UP } from '../geometry'
 import { PARTS, PART_IDS, type PartId } from '../parts'
 import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
 import { Gestures } from './gestures'
-import { liveChain } from './chain'
+import { liveChain, quickLinkAt } from './chain'
 import { hoses, model, slackChain } from './models'
-import { LIT } from './motion'
+import { BITE, LIT } from './motion'
+import { Quality, levelsFor } from './quality'
+import { play, rub } from '../sound'
 import { placeLabels } from './labels'
 import { Rig } from './rig'
 import { COLOURS, type Solid } from './shapes'
@@ -17,6 +19,7 @@ import { COLOURS, type Solid } from './shapes'
 /** One rig for the page. Buttons in the panel move parts through it too. */
 export const rig = new Rig()
 rig.restore(useBike.getState().fitted, useBike.getState().mode === 'explore')
+rig.heard = play
 let gestures: Gestures | null = null
 let cam: CameraRig | null = null
 let wake = () => {}
@@ -37,8 +40,17 @@ const everything = () => {
 export const actions = {
   remove(id: PartId) {
     useBike.getState().setFitted(id, false)
-    rig.toFloor(id)
-    actions.landed(id)
+    const fastening = id === 'seatpost' ? rig.bounds('seat-clamp')
+      : id === 'chain' ? new THREE.Box3().setFromCenterAndSize(linkNow().add(rig.body('chain').pos), new THREE.Vector3(0.1, 0.1, 0.1)) : null
+    if (!fastening || rig.calm || rig.body(id).mode === 'free') {
+      rig.toFloor(id, 0, true)
+      actions.landed(id)
+      return
+    }
+    // Move in to see it come undone, then back out to see the part come off.
+    rig.toFloor(id, 0, true, () => actions.landed(id))
+    cam?.focus(fastening, 1, 0.42)
+    wake()
   },
   fit(id: PartId) {
     useBike.getState().setFitted(id, true)
@@ -66,7 +78,7 @@ export const actions = {
     const order = stripOrder()
     const off = order.filter((id) => before.has(id) && !fitted.has(id))
     const on = order.reverse().filter((id) => !before.has(id) && fitted.has(id))
-    off.forEach((id, i) => rig.toFloor(id, i * 0.07))
+    off.forEach((id, i) => rig.toFloor(id, i * 0.07, off.length === 1))
     on.forEach((id, i) => rig.toMount(id, undefined, i * 0.07))
     const all = everything()
     if (off.length + on.length > 1) cam?.home(all)
@@ -79,6 +91,13 @@ export const actions = {
     if (hinted) cam?.include(finalCorners(hinted.id), everything())
     wake()
   },
+  /** Turn and zoom from the keyboard. */
+  turn(dx: number, dy: number) {
+    cam?.rotate(dx, dy, 400)
+    useBike.getState().turned()
+    wake()
+  },
+  zoom(k: number) { cam?.zoomBy(k); wake() },
   wiggle(id: PartId) { rig.wiggle(id); wake() },
   resetView() {
     if (useBike.getState().show) return actions.watch()
@@ -138,7 +157,8 @@ const Solids = ({ of }: { of: Solid[] }) => of.map(({ g, c }, i) => (
 
 function PartModel({ id }: { id: PartId }) {
   const { solids } = model(id)
-  const moving = [...new Set(solids.flatMap((s) => s.piece ?? []))]
+  // The chain looks after its own, because its shape changes.
+  const moving = id === 'chain' ? [] : [...new Set(solids.flatMap((s) => s.piece ?? []))]
   return (
     <group userData={{ part: id }} ref={(o) => { if (o) rig.objects.set(id, o); else rig.objects.delete(id) }}>
       {id === 'chain' ? <Chain /> : <Solids of={solids.filter((s) => !s.piece)} />}
@@ -147,6 +167,7 @@ function PartModel({ id }: { id: PartId }) {
           <Solids of={solids.filter((s) => s.piece === name)} />
         </group>
       ))}
+      {id === 'seat-clamp' && <primitive object={KEY} />}
       {id === 'front-caliper' && FLUID.map(({ side, mesh }) => <primitive key={side} object={mesh} />)}
       {/* Invisible disc, so a finger between the spokes still takes hold of the wheel. */}
       {(id === 'front-wheel' || id === 'rear-wheel') && (
@@ -157,6 +178,21 @@ function PartModel({ id }: { id: PartId }) {
 }
 
 const LIVE = liveChain()
+const linkNow = () => (rig.body('rear-wheel').mode === 'free' ? LINK.slack : LINK.tight).clone()
+const LINK = { tight: quickLinkAt(false), slack: quickLinkAt(true) }
+
+/** The hex key that loosens the seat clamp. Only there while it is turning. */
+const KEY = (() => {
+  const metal = new THREE.MeshStandardMaterial(COLOURS.metal)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.05, 6).rotateX(Math.PI / 2).translate(0, 0, 0.034), metal)
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.1, 6).translate(0, 0.05, 0.059), metal)
+  const key = new THREE.Group().add(shaft, arm)
+  // The head of the clamp's bolt, in the clamp's own space.
+  key.position.set(SEAT_UP[0] * -0.0055 - 0.023, SEAT_UP[1] * -0.0055, 0)
+  key.visible = false
+  for (const m of [shaft, arm]) { m.castShadow = true; m.raycast = () => {} }
+  return key
+})()
 
 /** Brake fluid behind each front piston. It fills the space the piston leaves. */
 const FLUID = [-1, 1].map((side) => {
@@ -170,9 +206,13 @@ const FLUID = [-1, 1].map((side) => {
 function Chain() {
   const slack = useBike((s) => s.mode === 'workshop' && s.fitted.has('chain') && !s.fitted.has('rear-wheel'))
   const loose = useMemo(slackChain, [])
+  const solids = slack ? loose : model('chain').solids
   return (
     <>
-      <group ref={(o) => { if (o) rig.pieces.set('chain:still', o) }}><Solids of={slack ? loose : model('chain').solids} /></group>
+      <group ref={(o) => { if (o) rig.pieces.set('chain:still', o) }}>
+        <Solids of={solids.filter((s) => !s.piece)} />
+        <group matrixAutoUpdate={false} ref={(o) => { if (o) rig.pieces.set('chain:link', o) }}><Solids of={solids.filter((s) => s.piece)} /></group>
+      </group>
       <primitive object={LIVE.group} />
     </>
   )
@@ -181,7 +221,12 @@ function Chain() {
 const HOSES = hoses()
 
 function Bike() {
-  const { camera, gl, scene, size, invalidate } = useThree()
+  const { camera, gl, scene, size, invalidate, setDpr } = useThree()
+  const levels = useMemo(() => levelsFor(window.devicePixelRatio), [])
+  const quality = useMemo(() => new Quality(levels.length), [levels])
+  /** When the last picture was drawn, if another was due straight after it. */
+  const drawn = useRef<number | null>(null)
+  const turnedBy = useRef(0)
   const ghost = useRef<{ part: PartId; object: THREE.Object3D } | null>(null)
   const hoseRefs = useRef<(THREE.Group | null)[]>([])
   const view = useMemo(() => new CameraRig(camera as THREE.PerspectiveCamera), [camera])
@@ -197,7 +242,17 @@ function Bike() {
     gestures = g
     const detach = g.attach()
     if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl } })
-    return () => { calm.removeEventListener('change', setCalm); detach(); gestures = null }
+    // Phones may throw the picture away while another app is open.
+    const again = () => { drawn.current = null; invalidate() }
+    gl.domElement.addEventListener('webglcontextrestored', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      calm.removeEventListener('change', setCalm)
+      gl.domElement.removeEventListener('webglcontextrestored', again)
+      document.removeEventListener('visibilitychange', again)
+      detach()
+      gestures = null
+    }
   }, [view, gl, invalidate])
 
   useEffect(() => {
@@ -293,12 +348,44 @@ function Bike() {
     const dt = Math.min(delta, 1 / 20)
     const g = gestures
     if (!g) return
+    const time = performance.now()
+    if (!TEST && drawn.current !== null && quality.sample(time - drawn.current)) {
+      const { dpr, shadow } = levels[quality.level]
+      setDpr(dpr)
+      scene.traverse((o) => {
+        if (!(o instanceof THREE.DirectionalLight) || !o.userData.sun) return
+        o.castShadow = shadow > 0
+        o.shadow.mapSize.setScalar(shadow || 512)
+        o.shadow.map?.dispose()
+        o.shadow.map = null
+      })
+      gl.domElement.dataset.quality = String(quality.level)
+    }
     view.tick(dt, rig.calm)
     g.tick(dt)
     rig.tick(dt)
     const still = rig.pieces.get('chain:still')
     if (still) still.visible = !rig.motion.active
     LIVE.group.visible = rig.motion.active
+
+    const loosened = rig.undone.seatpost
+    KEY.visible = loosened > 0 && loosened < 1
+    KEY.rotation.z = loosened * Math.PI * 2.5
+    const link = rig.pieces.get('chain:link')
+    if (link) {
+      // Lifts off and grows a little, or it would be too small to notice.
+      const open = rig.undone.chain
+      const c = linkNow()
+      const k = 1 + open * 1.2
+      link.matrix.makeScale(k, k, k).setPosition(c.x * (1 - k), c.y * (1 - k) - open * 0.012, c.z * (1 - k) + open * 0.022)
+    }
+
+    // The freehub clicks whenever the wheel outruns the gears: 24 times a turn.
+    const { angle, speed, squeeze: pulled } = rig.motion
+    const clicks = Math.floor(((angle.wheel - angle.cassette) / (Math.PI * 2)) * 24)
+    if (rig.motion.active && clicks > turnedBy.current && speed.wheel > speed.cassette) play('tick')
+    turnedBy.current = clicks
+    rub(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3))
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
     const { show: showing, look: looking } = useBike.getState()
     for (const { side, mesh } of FLUID) {
@@ -357,7 +444,9 @@ function Bike() {
       // About 24 px across at any zoom.
       ring.scale.setScalar(pulse * 24 * (camera.position.distanceTo(ring.position) * 0.536) / size.height)
     })
-    if (rig.busy || view.busy || (circled.length > 0 && !rig.calm)) invalidate()
+    const more = rig.busy || view.busy || (circled.length > 0 && !rig.calm)
+    drawn.current = more ? time : null
+    if (more) invalidate()
   })
 
   return (
@@ -394,7 +483,7 @@ export function Scene() {
     >
       <hemisphereLight args={['#ffffff', '#ffdf80', 1.9]} />
       <directionalLight
-        position={[1.4, 4.2, 2.6]} intensity={2.6} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.004}
+        userData={{ sun: true }} position={[1.4, 4.2, 2.6]} intensity={2.6} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.004}
         shadow-camera-left={-1.7} shadow-camera-right={1.7} shadow-camera-top={2} shadow-camera-bottom={-2.1} shadow-camera-far={9}
       />
       <directionalLight position={[-2, 1.5, -2.5]} intensity={1.1} />

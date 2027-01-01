@@ -28,6 +28,8 @@ interface Body {
   t: number
   from: { slide: number; pos: THREE.Vector3; quat: THREE.Quaternion } | null
   wiggle: number
+  /** Being undone before it comes off. */
+  opening: boolean
 }
 
 const V = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2])
@@ -41,6 +43,11 @@ export class Rig {
   /** What turns and slides in the demos. Only affects Explore. */
   readonly motion = new Motion()
   private posed = false
+  /** How far the seat clamp's bolt and the chain's quick link are undone, 0 to 1. */
+  readonly undone = { seatpost: 0, chain: 0 }
+  /** Told when a part comes off, reaches the floor, or is back in place. */
+  heard: (what: 'off' | 'floor' | 'on') => void = () => {}
+  private wasFree = new Set<PartId>()
   readonly bodies = new Map<PartId, Body>()
   /** Where each part is drawn. */
   readonly shown = new Map<PartId, { pos: THREE.Vector3; quat: THREE.Quaternion }>()
@@ -58,7 +65,7 @@ export class Rig {
     for (const id of PART_IDS) {
       this.bodies.set(id, {
         mode: 'mounted', slide: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion(),
-        steps: [], t: 0, from: null, wiggle: 0,
+        steps: [], t: 0, from: null, wiggle: 0, opening: false,
       })
       this.shown.set(id, { pos: new THREE.Vector3(), quat: new THREE.Quaternion() })
     }
@@ -73,8 +80,17 @@ export class Rig {
     for (const id of loose) {
       const { pos, quat } = this.floorPose(id)
       this.hold(id, pos, quat)
+      this.wasFree.add(id)
     }
+    for (const id of ['seatpost', 'chain'] as const) this.undone[id] = this.undoneGoal(id)
     this.tick(0)
+  }
+
+  /** The bolt stays loose while the post is out. The link is only open while the chain moves. */
+  private undoneGoal(id: 'seatpost' | 'chain') {
+    const b = this.body(id)
+    const moving = b.opening || (b.mode === 'mounted' && b.slide > 0) || this.held === id
+    return moving || (b.mode === 'free' && (id === 'seatpost' || b.steps.length > 0)) ? 1 : 0
   }
 
   body(id: PartId) { return this.bodies.get(id)! }
@@ -161,6 +177,7 @@ export class Rig {
   stop(id: PartId) {
     const b = this.body(id)
     b.steps = []
+    b.opening = false
     b.from = null
     b.t = 0
   }
@@ -172,18 +189,28 @@ export class Rig {
 
   springBack(id: PartId) { this.run(id, [{ kind: 'slide', to: 0, secs: 0.22 }]) }
 
-  toFloor(id: PartId, delay = 0) {
+  /**
+   * `undo` shows the fastening being undone first, for the parts that have one, and
+   * `undone` is called when it is.
+   */
+  toFloor(id: PartId, delay = 0, undo = false, undone?: () => void) {
     const steps: Step[] = [{ kind: 'wait', secs: delay }]
     const b = this.body(id)
+    if (undo && b.mode === 'mounted' && id in this.undone) {
+      steps.push(
+        { kind: 'wait', secs: 0.4 }, { kind: 'call', fn: () => { b.opening = true } },
+        { kind: 'wait', secs: 0.75 }, { kind: 'call', fn: () => undone?.() },
+      )
+    }
     if (b.mode === 'mounted') steps.push({ kind: 'slide', to: PARTS[id].slide.length, secs: 0.4 })
-    steps.push({ kind: 'travel', to: 'floor', secs: 0.5, arc: 0.06 }, { kind: 'call', fn: () => this.settle(id) })
+    steps.push({ kind: 'travel', to: 'floor', secs: 0.5, arc: 0.06 }, { kind: 'call', fn: () => { b.opening = false; this.settle(id); this.heard('floor') } })
     this.run(id, steps)
   }
 
   toMount(id: PartId, done?: () => void, delay = 0) {
     const steps: Step[] = [{ kind: 'wait', secs: delay }]
     if (this.body(id).mode === 'free') steps.push({ kind: 'travel', to: 'mount', secs: 0.45, arc: 0.04 })
-    steps.push({ kind: 'slide', to: 0, secs: 0.3 }, { kind: 'call', fn: () => { this.settle(id); done?.() } })
+    steps.push({ kind: 'slide', to: 0, secs: 0.3 }, { kind: 'call', fn: () => { this.settle(id); this.heard('on'); done?.() } })
     this.run(id, steps)
   }
 
@@ -202,6 +229,7 @@ export class Rig {
   get busy() {
     if (this.held || this.explore !== this.exploreGoal || this.spread !== this.spreadGoal) return true
     if (this.motion.busy) return true
+    for (const id of ['seatpost', 'chain'] as const) if (this.undone[id] !== this.undoneGoal(id)) return true
     for (const b of this.bodies.values()) if (b.steps.length || b.wiggle > 0) return true
     return false
   }
@@ -220,8 +248,13 @@ export class Rig {
         const p = this.mountPose(id, b.slide)
         b.pos.copy(p.pos)
         b.quat.copy(p.quat)
+        this.wasFree.delete(id)
+      } else if (!this.wasFree.has(id)) {
+        this.wasFree.add(id)
+        this.heard('off')
       }
     }
+    for (const id of ['seatpost', 'chain'] as const) this.undone[id] = near(this.undone[id], this.undoneGoal(id), dt / 0.55)
     this.motion.tick(dt, this.calm)
     this.place()
     // One last time after a demo ends, to put every piece back.

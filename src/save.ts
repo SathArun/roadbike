@@ -10,6 +10,7 @@ export interface Saved {
   mode: 'explore' | 'workshop'
   /** The first-visit guide has been finished or skipped. */
   guided: boolean
+  sound: boolean
 }
 
 /** True if the rules could have led to this state. */
@@ -32,14 +33,15 @@ export function parse(text: string | null): Saved | null {
       fitted: known && isPossible(fitted) ? fitted : new Set(PART_IDS),
       mode: data.mode === 'workshop' ? 'workshop' : 'explore',
       guided: data.guided === true,
+      sound: data.sound === true,
     }
   } catch {
     return null
   }
 }
 
-export const format = ({ fitted, mode, guided }: Saved) =>
-  JSON.stringify({ v: VERSION, off: PART_IDS.filter((id) => !fitted.has(id)), mode, guided })
+export const format = ({ fitted, mode, guided, sound }: Saved) =>
+  JSON.stringify({ v: VERSION, off: PART_IDS.filter((id) => !fitted.has(id)), mode, guided, sound })
 
 /** Storage can be missing, full or blocked. The app works without it. */
 export function load(): Saved | null {

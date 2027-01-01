@@ -19,6 +19,38 @@ describe('rig', () => {
   })
 })
 
+describe('fastenings', () => {
+  const tick = (rig: Rig, secs: number) => { for (let i = 0; i < secs * 60; i++) rig.tick(1 / 60) }
+  it('come undone before the part moves, and are done up again', () => {
+    for (const id of ['seatpost', 'chain'] as const) {
+      const rig = new Rig()
+      rig.explore = rig.exploreGoal = 0
+      const heard: string[] = []
+      rig.heard = (what) => heard.push(what)
+      rig.toFloor(id, 0, true)
+      tick(rig, 0.8)
+      expect(rig.undone[id], id).toBeGreaterThan(0.3)
+      expect(rig.body(id).slide).toBe(0)
+      tick(rig, 3)
+      expect(rig.busy).toBe(false)
+      expect(rig.undone[id]).toBe(id === 'seatpost' ? 1 : 0)
+      rig.toMount(id)
+      tick(rig, 3)
+      expect(rig.undone[id]).toBe(0)
+      expect(rig.busy).toBe(false)
+      expect(heard).toEqual(['off', 'floor', 'on'])
+    }
+  })
+  it('make no sound when a saved bike is loaded', () => {
+    const rig = new Rig()
+    const heard: string[] = []
+    rig.heard = (what) => heard.push(what)
+    rig.restore(new Set(PART_IDS.filter((id) => id !== 'saddle')), false)
+    tick(rig, 1)
+    expect(heard).toEqual([])
+  })
+})
+
 describe('models', () => {
   it('stay light enough for a phone', () => {
     let triangles = 0

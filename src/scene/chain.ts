@@ -79,6 +79,13 @@ export function chainPath(ringR: number, ringZ: number, cogR: number, cog: numbe
 const plateShape = () => new THREE.BoxGeometry(0.0155, 0.008, 0.001)
 const rollerShape = () => new THREE.CylinderGeometry(0.0036, 0.0036, 0.0036, 8).rotateX(Math.PI / 2)
 
+/** The link that opens to take the chain off. It is on the lower run, and a different colour. */
+const quickLink = (links: number) => links - 15
+export function quickLinkAt(slack: boolean) {
+  const path = stillPath(slack), links = linkCount(path, slack)
+  return path.at(((quickLink(links) + 0.5) / links) * path.total)
+}
+
 /** Calls back with the place of every side plate and roller. `travel` is how far the chain has run. */
 function eachLink(path: Path, travel: number, links: number, plate: (m: THREE.Matrix4, i: number) => void, roller: (m: THREE.Matrix4, i: number) => void) {
   const pitch = path.total / links
@@ -98,12 +105,19 @@ function eachLink(path: Path, travel: number, links: number, plate: (m: THREE.Ma
   }
 }
 
+const stillPath = (slack: boolean) => chainPath(gearRadius(RINGS.big.teeth), RINGS.big.z, gearRadius(COGS[COG]), COG, 0, slack)
+const linkCount = (path: Path, slack: boolean) => (slack ? Math.round(path.total / 0.0254) * 2 : LINKS)
+
 /** The still chain, as one shape. Slack is how it hangs with the rear wheel out. */
 export function chainLinks(slack: boolean): Solid[] {
-  const path = chainPath(gearRadius(RINGS.big.teeth), RINGS.big.z, gearRadius(COGS[COG]), COG, 0, slack)
+  const path = stillPath(slack), links = linkCount(path, slack)
   const solids: Solid[] = []
-  eachLink(path, 0, slack ? Math.round(path.total / 0.0254) * 2 : LINKS,
-    (m) => solids.push({ c: 'grey', g: plateShape().applyMatrix4(m) }),
+  eachLink(path, 0, links,
+    (m, i) => solids.push({
+      c: i >> 1 === quickLink(links) ? 'copper' : 'grey', g: plateShape().applyMatrix4(m),
+      // Only its outer plate lifts away.
+      piece: i === quickLink(links) * 2 + 1 ? 'link' : undefined,
+    }),
     (m) => solids.push({ c: 'metal', g: rollerShape().applyMatrix4(m) }))
   return solids
 }
@@ -118,6 +132,8 @@ export function liveChain() {
     return mesh
   }
   const plates = make(plateShape(), 'grey', LINKS * 2), rollers = make(rollerShape(), 'metal', LINKS)
+  ;(plates.material as THREE.MeshStandardMaterial).color.set('#ffffff')
+  for (let i = 0; i < LINKS * 2; i++) plates.setColorAt(i, new THREE.Color(COLOURS[i >> 1 === quickLink(LINKS) ? 'copper' : 'grey'].color))
   const group = new THREE.Group().add(plates, rollers)
   group.visible = false
   return {

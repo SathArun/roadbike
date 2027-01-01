@@ -112,12 +112,12 @@ export class CameraRig {
   }
 
   /** Close in on one part, from the side of the bike it is on. */
-  focus(box: THREE.Box3, side: number) {
+  focus(box: THREE.Box3, side: number, closest = 0.75) {
     this.untouched = false
     const target = box.getCenter(new THREE.Vector3())
     const r = box.getSize(new THREE.Vector3()).length() / 2
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * Math.min(1, this.width / this.height)
-    const goal: Goal = { target, dist: Math.max(0.75, (r * 2) / tan) }
+    const goal: Goal = { target, dist: Math.max(closest, (r * 2) / tan) }
     const facing = Math.cos(this.az)
     if (side < 0 && facing > -0.3) goal.az = Math.PI - 0.5
     else if (side > 0 && facing < 0.3) goal.az = 0.45

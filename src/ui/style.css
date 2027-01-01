@@ -37,7 +37,13 @@ h1 { margin: 0; font-size: 20px; line-height: 1.05; font-weight: 800; font-stret
 .view { display: flex; gap: 8px }
 .view span { flex: 1 }
 .view button, .guide button { pointer-events: auto }
-#guide { width: 44px; padding: 0; font-weight: 800 }
+#guide, #sound { width: 44px; padding: 0 !important; font-weight: 800 }
+#sound svg { display: block; margin: auto }
+#sound[aria-pressed=true] { background: var(--ink); color: #fff }
+#find i { font-style: normal; white-space: pre }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%) }
+.stage:focus-visible { outline: 4px solid var(--ink); outline-offset: -4px }
+h2:focus { outline: none }
 
 .message { justify-self: center; margin: 0 }
 .message span {
@@ -152,6 +158,7 @@ button.main { background: var(--blue); color: #fff }
 @media (max-width: 360px) {
   h1 { font-size: 16px }
   .modes button, .view button { padding: 0 10px; font-size: 15px }
+  #find i { display: none }
   .foot { gap: 8px; font-size: 14px }
   .foot .pill { padding: 0 9px }
 }

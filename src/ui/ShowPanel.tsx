@@ -19,7 +19,7 @@ function Drive() {
   return (
     <>
       <div className="controls"><PedalButton stop="Stop pedalling" /></div>
-      <div className="read" role="status">
+      <div className="read" role="status" tabIndex={0}>
         {pedalling ? (
           <>
             <p className="big">Pedals pull the chain, and the chain turns the wheel.</p>
@@ -60,7 +60,7 @@ function Gears() {
         </div>
         <PedalButton stop="Stop" />
       </div>
-      <div className="read">
+      <div className="read" role="group" aria-label="About this gear" tabIndex={0}>
         <p className="big" role="status">One turn of the pedals moves you {metres.toFixed(1)} m.</p>
         <div className="reach" aria-hidden="true"><i style={{ width: `${(metres / FAR) * 100}%` }} /></div>
         <p>{ring ? RINGS.big.teeth : RINGS.small.teeth} teeth at the front, {COGS[cog]} at the back. {metres < 3.5 ? 'Easy to push, for steep hills.' : metres < 6.6 ? 'A middle gear, for everyday riding.' : 'Hard to push, for going fast.'}</p>
@@ -89,7 +89,7 @@ function Brake() {
           ))}
         </div>
       </div>
-      <div className="read" role="status">
+      <div className="read" role="status" tabIndex={0}>
         {squeeze === 0 ? (
           <>
             <p className="big">The pads sit just clear of the disc.</p>

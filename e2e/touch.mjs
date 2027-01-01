@@ -248,7 +248,7 @@ async function play(name, device) {
 
   // Empty space rotates.
   const before = await view()
-  const empty = { x: box.x + box.width * 0.5, y: box.y + box.height - 14 }
+  const empty = { x: box.x + box.width * 0.07, y: box.y + box.height * 0.72 }
   await drag(empty, off(empty, 50, 0))
   assert.notEqual((await view()).az, before.az, `${name}: did not rotate`)
   await page.click('#view'); await still()
