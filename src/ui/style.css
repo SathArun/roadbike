@@ -1,0 +1,82 @@
+:root { color-scheme: light; --yellow: #ffcf33; --ink: #17181c; --blue: #1f45c8; --red: #c9151d; --gap: 16px }
+* { box-sizing: border-box; min-width: 0 }
+html, body, #root { height: 100%; margin: 0 }
+body {
+  position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none;
+  background: var(--yellow); color: var(--ink);
+  font: 16px/1.45 Archivo, system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+}
+.loading, .no3d { padding: 90px 24px 24px; margin: 0; max-width: 34em }
+
+main { height: 100%; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); position: relative }
+.stage { grid-area: 1 / 1; position: relative; overflow: hidden }
+.stage canvas {
+  display: block; touch-action: none; cursor: grab;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.stage canvas:active { cursor: grabbing }
+
+header {
+  grid-area: 1 / 1; align-self: start; z-index: 1; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(var(--gap) + env(safe-area-inset-right, 0px)) 0 calc(var(--gap) + env(safe-area-inset-left, 0px));
+}
+header button { pointer-events: auto; flex: none }
+h1 { margin: 0; font-size: 22px; line-height: 1.05; font-weight: 800; font-stretch: 112% }
+
+.message { grid-area: 1 / 1; align-self: end; justify-self: center; margin: 0 16px 14px; z-index: 1; pointer-events: none }
+.message span {
+  display: block; background: var(--red); color: #fff; font-weight: 600; padding: 10px 16px; border-radius: 8px;
+  animation: pop .18s ease-out;
+}
+@keyframes pop { from { transform: translateY(8px); opacity: 0 } }
+
+.panel {
+  grid-area: 2 / 1; background: #fff;
+  padding: 16px calc(var(--gap) + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(var(--gap) + env(safe-area-inset-left, 0px));
+}
+/* Fixed height, so choosing a part never resizes the bike mid-gesture. */
+.card { height: 118px; display: grid; grid-template: auto 1fr / 1fr auto; column-gap: 16px; align-content: start; overflow-y: auto }
+h2 { margin: 0 0 4px; font-size: 20px; line-height: 1.15; font-weight: 800; font-stretch: 108% }
+.card p { margin: 0; grid-area: 2 / 1; font-size: 15px }
+.card p:last-child { grid-column: 1 / -1 }
+.card .main { grid-area: 1 / 2 / 3 / 3; align-self: start }
+
+button {
+  font: inherit; font-weight: 600; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px;
+  background: #fff; color: var(--ink); cursor: pointer; touch-action: manipulation; white-space: nowrap;
+}
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px }
+button:disabled { opacity: .45; cursor: default }
+button.main { background: var(--blue); color: #fff }
+
+.chips { display: flex; gap: 8px; margin: 10px calc(-1 * var(--gap)) 0; padding: 4px var(--gap); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain }
+.chips button { flex: none; background: #ecedf0 }
+.chips .off { background: var(--yellow) }
+.chips small { font-size: 13px; font-weight: 500 }
+.chips [aria-pressed=true] { background: var(--ink); color: #fff }
+.foot { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 15px }
+.foot button { padding-right: 0; background: none; color: var(--blue) }
+.foot button:disabled { color: inherit }
+
+/* Side by side on laptops, tablets and phones held sideways. */
+@media (min-width: 820px), (orientation: landscape) and (max-height: 520px) {
+  main { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(260px, 32vw, 380px) }
+  .panel { grid-area: 1 / 2; display: flex; flex-direction: column; overflow-y: auto; padding-top: calc(16px + env(safe-area-inset-top, 0px)); padding-left: var(--gap) }
+  .card { height: auto; min-height: 168px; display: block; flex: none }
+  .card .main { margin-top: 12px }
+  .chips { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0 }
+  .foot { margin-top: auto }
+  h1 { font-size: 26px }
+  h2 { font-size: 24px }
+}
+/* Phones held sideways have little height: keep every control in reach. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .panel { overflow: hidden }
+  .card { flex: 1 1 0; min-height: 0 }
+  .chips { flex-wrap: nowrap; overflow-x: auto; flex: none; margin-right: calc(-1 * var(--gap)) }
+  .foot { flex: none }
+  h1, h2 { font-size: 19px }
+}
+@media (prefers-reduced-motion: reduce) { .message span { animation: none } }

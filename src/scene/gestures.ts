@@ -1,0 +1,343 @@
+import * as THREE from 'three'
+import { PARTS, REMOVABLE, type PartId } from '../parts'
+import { whyBlocked } from '../rules'
+import { useBike } from '../store'
+import type { CameraRig } from './camera'
+import type { Rig } from './rig'
+
+/** Movement below this many pixels is a tap. */
+const TAP = 8
+/** A loose part this close to its place, in pixels, snaps in. */
+const SNAP = 56
+const clamp = THREE.MathUtils.clamp
+
+interface P { x: number; y: number }
+type Hit = PartId | null
+
+type Mode =
+  | { is: 'idle' }
+  /** Finger down, not yet moved enough to mean anything. */
+  | { is: 'pending'; id: number; start: P; hit: Hit; touch: boolean }
+  | { is: 'orbit'; id: number; last: P }
+  | { is: 'pinch'; last: { mid: P; gap: number } }
+  /** Pulling a fitted part along its path. */
+  | { is: 'slide'; id: number; part: PartId; start: P; need: number; grab: P }
+  /** Part follows the finger. */
+  | {
+      is: 'free'; id: number; part: PartId; offset: P; grab: P; depth: number
+      refit: boolean; canFit: boolean; startGap: number; armed: boolean; fromQuat: THREE.Quaternion
+    }
+  /** The finger did something that was refused. Ignore it until it lifts. */
+  | { is: 'spent' }
+
+const buzz = (ms: number) => { try { navigator.vibrate?.(ms) } catch { /* not supported */ } }
+
+/**
+ * The only code that listens to the canvas. One finger on a loose or fitted part
+ * moves it, one finger elsewhere rotates, two fingers always zoom and pan.
+ */
+export class Gestures {
+  /** Where the held part would go, for the ghost. */
+  ghost: { part: PartId; near: boolean } | null = null
+  private mode: Mode = { is: 'idle' }
+  private fingers = new Map<number, P>()
+  private ray = new THREE.Raycaster()
+  private cameraBefore: number | null = null
+
+  constructor(
+    private el: HTMLCanvasElement,
+    private rig: Rig,
+    private cam: CameraRig,
+    private wake: () => void,
+  ) {}
+
+  attach() {
+    const { el } = this
+    const block = (e: Event) => e.preventDefault()
+    const on: [string, (e: never) => void][] = [
+      ['pointerdown', this.down], ['pointermove', this.move],
+      ['pointerup', this.up], ['pointercancel', this.cancel], ['lostpointercapture', this.cancel],
+      ['wheel', this.wheel], ['contextmenu', block],
+      // Older iPhones zoom the page on a pinch unless these are stopped too.
+      ['gesturestart', block], ['touchmove', block],
+    ]
+    for (const [k, f] of on) el.addEventListener(k, f as EventListener, { passive: false })
+    window.addEventListener('blur', this.cancelAll)
+    return () => {
+      for (const [k, f] of on) el.removeEventListener(k, f as EventListener)
+      window.removeEventListener('blur', this.cancelAll)
+      this.cancelAll()
+    }
+  }
+
+  // --- pointer events -----------------------------------------------------
+
+  private at(e: PointerEvent | WheelEvent): P {
+    const r = this.el.getBoundingClientRect()
+    return { x: e.clientX - r.left, y: e.clientY - r.top }
+  }
+
+  private down = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.preventDefault()
+    const p = this.at(e)
+    this.fingers.set(e.pointerId, p)
+    try { this.el.setPointerCapture(e.pointerId) } catch { /* already gone */ }
+    if (this.fingers.size === 1) {
+      const touch = e.pointerType !== 'mouse'
+      this.mode = { is: 'pending', id: e.pointerId, start: p, hit: this.pick(p, touch), touch }
+    } else if (this.fingers.size === 2) {
+      this.putDown()
+      this.mode = { is: 'pinch', last: this.spread() }
+    }
+    this.wake()
+  }
+
+  private move = (e: PointerEvent) => {
+    if (!this.fingers.has(e.pointerId)) return
+    const p = this.at(e)
+    this.fingers.set(e.pointerId, p)
+    const m = this.mode
+    if (m.is === 'pinch') {
+      const now = this.spread()
+      this.cam.zoomBy(now.gap / Math.max(1, m.last.gap))
+      this.cam.pan(now.mid.x - m.last.mid.x, now.mid.y - m.last.mid.y, this.perPx(this.cam.dist))
+      m.last = now
+    } else if ('id' in m && m.id === e.pointerId) {
+      if (m.is === 'pending' && Math.hypot(p.x - m.start.x, p.y - m.start.y) >= TAP) this.begin(m, p)
+      else if (m.is === 'orbit') {
+        this.cam.rotate(p.x - m.last.x, p.y - m.last.y, Math.min(this.el.clientWidth, this.el.clientHeight))
+        m.last = p
+      }
+    }
+    this.wake()
+  }
+
+  private up = (e: PointerEvent) => {
+    if (!this.fingers.has(e.pointerId)) return
+    // Use the lift position too: a fast flick may send no move event first.
+    this.move(e)
+    this.tick(0)
+    this.fingers.delete(e.pointerId)
+    const m = this.mode
+    if (m.is === 'pending') useBike.getState().select(m.hit)
+    else if (m.is === 'slide') this.putDown()
+    else if (m.is === 'free') this.drop(m)
+    this.afterLift()
+  }
+
+  private cancel = (e: PointerEvent) => {
+    if (!this.fingers.delete(e.pointerId)) return
+    this.putDown()
+    this.afterLift()
+  }
+
+  cancelAll = () => {
+    this.putDown()
+    this.fingers.clear()
+    this.mode = { is: 'idle' }
+    this.wake()
+  }
+
+  private afterLift() {
+    if (this.fingers.size === 1) {
+      const [id, last] = [...this.fingers][0]
+      this.mode = { is: 'orbit', id, last }
+    } else if (this.fingers.size >= 2) this.mode = { is: 'pinch', last: this.spread() }
+    else this.mode = { is: 'idle' }
+    this.wake()
+  }
+
+  private wheel = (e: WheelEvent) => {
+    e.preventDefault()
+    this.cam.zoomBy(Math.exp(-clamp(e.deltaY, -120, 120) * 0.0022))
+    this.wake()
+  }
+
+  // --- dragging parts -----------------------------------------------------
+
+  private begin(m: Extract<Mode, { is: 'pending' }>, p: P) {
+    const part = m.hit
+    if (!part || PARTS[part].travelsWith === null) {
+      this.mode = { is: 'orbit', id: m.id, last: p }
+      return
+    }
+    const { fitted, select, say, hush } = useBike.getState()
+    select(part)
+    const blocked = whyBlocked(part, fitted)
+    const isOn = fitted.has(part)
+    if (blocked) {
+      say(blocked.text, blocked.blockers)
+      this.rig.wiggle(part)
+      if (isOn) {
+        this.mode = { is: 'spent' }
+        return
+      }
+    } else hush()
+
+    this.rig.stop(part)
+    this.rig.held = part
+    const body = this.rig.body(part)
+    const s = this.toScreen(body.pos)
+    const grab = { x: s.x - m.start.x, y: s.y - m.start.y }
+    if (isOn && body.mode === 'mounted') {
+      const px = PARTS[part].slide.length / this.perPx(s.depth)
+      this.mode = { is: 'slide', id: m.id, part, start: m.start, need: clamp(px, 36, 110), grab }
+      this.faceSlide(part)
+    } else {
+      const mount = this.toScreen(this.rig.mountPose(part).pos)
+      this.mode = {
+        is: 'free', id: m.id, part, offset: { ...grab }, grab, depth: s.depth,
+        refit: true, canFit: !blocked, armed: true, fromQuat: body.quat.clone(),
+        startGap: Math.max(SNAP * 1.5, Math.hypot(mount.x - s.x, mount.y - s.y)),
+      }
+      if (!blocked) this.ghost = { part, near: false }
+    }
+  }
+
+  /**
+   * A part that slides straight at the viewer would not appear to move, so swing
+   * the camera round to see it come out.
+   */
+  private faceSlide(part: PartId) {
+    const view = new THREE.Vector3()
+    this.cam.camera.getWorldDirection(view)
+    if (Math.abs(view.dot(this.rig.slideDir(part))) < 0.7) return
+    this.cameraBefore ??= this.cam.az
+    const side = this.rig.body(part).pos.x >= 0 ? 1 : -1
+    this.cam.swingTo(side * 1.15)
+  }
+
+  /** Called every frame, because the camera may move under a still finger. */
+  tick(dt: number) {
+    const m = this.mode
+    if (m.is === 'slide') {
+      const p = this.fingers.get(m.id)!
+      const k = Math.max(0, Math.hypot(p.x - m.start.x, p.y - m.start.y) - TAP) / m.need
+      const body = this.rig.body(m.part)
+      const { length } = PARTS[m.part].slide
+      body.slide = Math.min(1, k) * length
+      if (k < 1) return
+      const pose = this.rig.mountPose(m.part, length)
+      const s = this.toScreen(pose.pos)
+      this.rig.hold(m.part, pose.pos, pose.quat)
+      this.ghost = { part: m.part, near: false }
+      this.mode = {
+        is: 'free', id: m.id, part: m.part, offset: { x: s.x - p.x, y: s.y - p.y }, grab: m.grab,
+        depth: s.depth, refit: false, canFit: true, armed: false, startGap: 1, fromQuat: pose.quat.clone(),
+      }
+      buzz(12)
+    } else if (m.is === 'free') {
+      const p = this.fingers.get(m.id)!
+      // Ease the part back under the finger at the point it was picked up.
+      const e = Math.exp(-9 * dt)
+      m.offset.x = m.grab.x + (m.offset.x - m.grab.x) * e
+      m.offset.y = m.grab.y + (m.offset.y - m.grab.y) * e
+      const x = p.x + m.offset.x
+      const y = p.y + m.offset.y
+      const mount = this.rig.mountPose(m.part)
+      const goal = this.toScreen(mount.pos)
+      const gap = Math.hypot(goal.x - x, goal.y - y)
+      if (gap > SNAP * 1.25) m.armed = true
+      const near = m.armed && m.canFit && gap < SNAP
+      if (this.ghost) {
+        if (near && !this.ghost.near) buzz(6)
+        this.ghost = { part: m.part, near }
+      }
+      // A part lifted off the floor comes towards its place as it nears it.
+      const t = m.refit && m.canFit ? clamp(1 - gap / m.startGap, 0, 1) : 0
+      const depth = m.depth + (goal.depth - m.depth) * t
+      const turn = THREE.MathUtils.smoothstep(t, 0, 0.6)
+      this.rig.hold(m.part, this.fromScreen(x, y, depth), m.fromQuat.clone().slerp(mount.quat, turn))
+    }
+  }
+
+  private drop(m: Extract<Mode, { is: 'free' }>) {
+    const { setFitted } = useBike.getState()
+    const near = this.ghost?.near ?? false
+    this.release()
+    if (near) {
+      this.rig.toMount(m.part, () => buzz(18))
+      setFitted(m.part, true)
+    } else {
+      this.rig.toFloor(m.part)
+      setFitted(m.part, false)
+    }
+  }
+
+  /** Abandon whatever is being dragged and send it back where it came from. */
+  private putDown() {
+    const m = this.mode
+    if (m.is !== 'slide' && m.is !== 'free') return
+    this.release()
+    if (m.is === 'slide') this.rig.springBack(m.part)
+    else if (useBike.getState().fitted.has(m.part)) this.rig.toMount(m.part)
+    else this.rig.toFloor(m.part)
+  }
+
+  private release() {
+    this.rig.held = null
+    this.ghost = null
+    if (this.cameraBefore !== null) this.cam.swingTo(this.cameraBefore)
+    this.cameraBefore = null
+  }
+
+  // --- finding things -----------------------------------------------------
+
+  /** Which part is under a finger, allowing for thin parts and big fingertips. */
+  pick(p: P, touch: boolean): Hit {
+    const reach = touch ? 24 : 10
+    let best: Hit = null
+    let bestGap = reach
+    for (const id of REMOVABLE) {
+      if (!PARTS[id].grip) continue
+      const s = this.toScreen(this.rig.body(id).pos)
+      const gap = Math.hypot(s.x - p.x, s.y - p.y)
+      if (gap < bestGap) [best, bestGap] = [id, gap]
+    }
+    if (best) return best
+    const direct = this.cast(p)
+    if (direct && PARTS[direct].travelsWith) return direct
+    for (const r of touch ? [10, 22] : [6]) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2
+        const hit = this.cast({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r })
+        if (hit && PARTS[hit].travelsWith) return hit
+      }
+    }
+    return direct
+  }
+
+  private cast(p: P): Hit {
+    const ndc = new THREE.Vector2((p.x / this.el.clientWidth) * 2 - 1, 1 - (p.y / this.el.clientHeight) * 2)
+    this.ray.setFromCamera(ndc, this.cam.camera)
+    const hit = this.ray.intersectObjects([...this.rig.objects.values()], true)[0]
+    for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) {
+      if (o.userData.part) return o.userData.part as PartId
+    }
+    return null
+  }
+
+  private spread() {
+    const [a, b] = [...this.fingers.values()]
+    return { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, gap: Math.hypot(a.x - b.x, a.y - b.y) }
+  }
+
+  /** Metres covered by one pixel, at a distance in front of the camera. */
+  private perPx(depth: number) {
+    const fov = THREE.MathUtils.degToRad(this.cam.camera.fov)
+    return (2 * depth * Math.tan(fov / 2)) / this.el.clientHeight
+  }
+
+  toScreen(v: THREE.Vector3) {
+    const depth = -v.clone().applyMatrix4(this.cam.camera.matrixWorldInverse).z
+    const n = v.clone().project(this.cam.camera)
+    return { x: ((n.x + 1) / 2) * this.el.clientWidth, y: ((1 - n.y) / 2) * this.el.clientHeight, depth }
+  }
+
+  private fromScreen(x: number, y: number, depth: number) {
+    const k = this.perPx(depth)
+    return new THREE.Vector3((x - this.el.clientWidth / 2) * k, (this.el.clientHeight / 2 - y) * k, -depth)
+      .applyMatrix4(this.cam.camera.matrixWorld)
+  }
+}

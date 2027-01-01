@@ -1,7 +1,6 @@
 # Road Bike Explorer: design
 
-**Status:** revision 2, updated after external review. Awaiting approval. No code
-written yet.
+**Status:** approved 2027-01-01 (revision 2, updated after external review).
 
 ## Goal
 A browser app with a 3D road bike. People can learn what each part does, take

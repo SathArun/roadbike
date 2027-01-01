@@ -1,0 +1,225 @@
+/**
+ * Plays the prototype with real touch events on emulated phones, and with a mouse.
+ * Usage: npm run e2e [screenshot folder]
+ * Playwright must be resolvable (npm i -D playwright, or a global install).
+ */
+import { createRequire } from 'node:module'
+import { execSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+
+const require = createRequire(import.meta.url)
+const load = () => {
+  try { return require('playwright') } catch {
+    return require(join(execSync('npm root -g').toString().trim(), 'playwright'))
+  }
+}
+const { chromium, devices } = load()
+const out = join(tmpdir(), 'roadbike-e2e')
+const shots = process.argv[2] ?? join(out, 'shots')
+mkdirSync(shots, { recursive: true })
+execSync(`npx vite build --mode e2e --outDir ${out}/dist --emptyOutDir`, { stdio: 'pipe' })
+
+const targets = {
+  iphone: devices['iPhone 13'],
+  'iphone-small': devices['iPhone SE'],
+  android: devices['Pixel 7'],
+  'iphone-landscape': devices['iPhone 13 landscape'],
+  laptop: { viewport: { width: 1280, height: 760 } },
+}
+
+const browser = await chromium.launch()
+
+async function play(name, device) {
+  const { defaultBrowserType: _, ...options } = device
+  const context = await browser.newContext(options)
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_|Failed to load/.test(m.text())) errors.push(m.text()) })
+  await page.goto(`file://${out}/dist/index.html`, { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => window.__bike?.rig.objects.size === 8)
+  const cdp = await context.newCDPSession(page)
+  const touch = !!options.hasTouch
+
+  const send = async (type, points) => {
+    if (touch) {
+      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, id) => ({ x: p.x, y: p.y, id })) })
+    } else if (type === 'touchStart') { await page.mouse.move(points[0].x, points[0].y); await page.mouse.down() }
+    else if (type === 'touchMove') await page.mouse.move(points[0].x, points[0].y)
+    else await page.mouse.up()
+  }
+  /** Screen point of a part, offset in the part's own axes. */
+  const at = (id, local = [0, 0, 0]) => page.evaluate(([id, l]) => {
+    const { rig, g } = window.__bike
+    const b = rig.body(id)
+    const s = g.toScreen(b.pos.clone().set(...l).applyQuaternion(b.quat).add(b.pos))
+    const r = document.querySelector('canvas').getBoundingClientRect()
+    return { x: s.x + r.left, y: s.y + r.top }
+  }, [id, local])
+  const mountAt = (id) => page.evaluate((id) => {
+    const { rig, g } = window.__bike
+    const s = g.toScreen(rig.mountPose(id).pos)
+    const r = document.querySelector('canvas').getBoundingClientRect()
+    return { x: s.x + r.left, y: s.y + r.top }
+  }, id)
+  const still = () => page.waitForFunction(() => !window.__bike.rig.busy && !window.__bike.cam.busy, null, { timeout: 15000 })
+  const on = (id) => page.evaluate((id) => window.__bike.store.getState().fitted.has(id), id)
+  const view = () => page.evaluate(() => { const c = window.__bike.cam; return { az: c.az, el: c.el, zoom: c.zoom } })
+  const message = () => page.evaluate(() => window.__bike.store.getState().message?.text ?? null)
+  const shot = (label) => page.screenshot({ path: join(shots, `${name}-${label}.png`), scale: 'css' })
+  const drag = async (from, to, { hold = false, steps = 6 } = {}) => {
+    await send('touchStart', [from])
+    for (let i = 1; i <= steps; i++) {
+      const k = i / steps
+      await send('touchMove', [{ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k }])
+      await page.waitForTimeout(25)
+    }
+    if (!hold) { await send('touchEnd', []); await still() }
+  }
+  const off = (p, dx, dy) => ({ x: p.x + dx, y: p.y + dy })
+  const away = touch ? 90 : 170
+  const rim = [0.17, 0.27, 0]
+
+  await still()
+  await shot('1-start')
+
+  // The page itself must not scroll sideways, and controls must be finger sized.
+  const layout = await page.evaluate(() => ({
+    wide: document.documentElement.scrollWidth - innerWidth,
+    spill: [...document.querySelectorAll('header button, .main')].some((b) => b.scrollWidth > b.clientWidth),
+    small: [...document.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 44).length,
+    footBottom: document.querySelector('#rebuild').getBoundingClientRect().bottom - innerHeight,
+  }))
+  assert.ok(layout.wide <= 0, `${name}: page scrolls sideways`)
+  assert.ok(!layout.spill, `${name}: text spills out of a button`)
+  assert.equal(layout.small, 0, `${name}: button under 44px`)
+  assert.ok(layout.footBottom <= 0, `${name}: controls cut off by ${layout.footBottom}px`)
+
+  // Every part starts inside the picture.
+  const box = await page.locator('canvas').boundingBox()
+  for (const id of ['front-wheel', 'rear-wheel', 'saddle', 'fork', 'front-axle', 'rear-axle']) {
+    const p = await at(id)
+    assert.ok(p.x > box.x && p.x < box.x + box.width && p.y > box.y && p.y < box.y + box.height, `${name}: ${id} out of view`)
+  }
+
+  // Empty space rotates.
+  const before = await view()
+  const empty = { x: box.x + box.width * 0.5, y: box.y + box.height - 14 }
+  await drag(empty, off(empty, 50, 0))
+  assert.notEqual((await view()).az, before.az, `${name}: did not rotate`)
+  await page.click('#view')
+
+  // Two fingers zoom, even when one of them is on a part.
+  if (touch) {
+    const a = await at('front-wheel', rim)
+    const b = off(a, -60, 10)
+    await send('touchStart', [a])
+    await send('touchMove', [off(a, 2, 0)])
+    await send('touchStart', [a, b])
+    for (let i = 1; i <= 5; i++) await send('touchMove', [off(a, i * 6, 0), off(b, -i * 6, 0)])
+    await send('touchEnd', [])
+    await still()
+    assert.ok((await view()).zoom > 1.3, `${name}: pinch did not zoom`)
+    assert.ok(await on('front-wheel'), `${name}: pinch moved a part`)
+    await page.click('#view')
+  }
+
+  // A tap selects without moving anything.
+  const saddle = await at('saddle', [0, 0.035, 0])
+  await send('touchStart', [saddle]); await send('touchEnd', [])
+  await page.waitForFunction(() => document.querySelector('h2').textContent === 'Saddle')
+  assert.ok(await on('saddle'))
+
+  // A blocked part refuses and says why.
+  const wheel = await at('front-wheel', rim)
+  await drag(wheel, off(wheel, 0, away), { hold: true })
+  assert.equal(await message(), 'Take the front thru-axle off first.')
+  await page.waitForTimeout(120)
+  await shot('2-blocked')
+  await send('touchEnd', []); await still()
+  assert.ok(await on('front-wheel'))
+
+  // A short pull springs back.
+  const axle = await at('front-axle')
+  await drag(axle, off(axle, 20, 0))
+  assert.ok(await on('front-axle'), `${name}: short pull removed the axle`)
+
+  // A second finger during a pull cancels it.
+  if (touch) {
+    await drag(axle, off(axle, 70, 10), { hold: true })
+    await send('touchStart', [off(axle, 70, 10), off(axle, 0, 80)])
+    await send('touchEnd', []); await still()
+    assert.ok(await on('front-axle'), `${name}: second finger did not cancel`)
+    await page.click('#view'); await still()
+    // So does the phone interrupting the touch.
+    await drag(axle, off(axle, 70, 10), { hold: true })
+    await send('touchCancel', []); await still()
+    assert.ok(await on('front-axle'), `${name}: interrupted touch removed the axle`)
+  }
+
+  // Axle, then wheel, then fork.
+  await drag(await at('front-axle'), off(axle, away, 20), { hold: true })
+  await page.waitForTimeout(500)
+  await shot('3-pulling')
+  await send('touchEnd', []); await still()
+  assert.ok(!(await on('front-axle')), `${name}: axle still on`)
+  const w2 = await at('front-wheel', rim)
+  await drag(w2, off(w2, 10, away))
+  assert.ok(!(await on('front-wheel')), `${name}: wheel still on`)
+  const leg = await at('fork', [0.06, -0.19, 0.05])
+  await drag(leg, off(leg, 0, away))
+  assert.ok(!(await on('fork')), `${name}: fork still on`)
+
+  // The wheel can't go back until the fork does.
+  const loose = await at('front-wheel', [0.3, 0, 0])
+  await drag(loose, off(loose, 0, -40), { hold: true })
+  assert.equal(await message(), 'Put the fork back first.')
+  await send('touchEnd', []); await still()
+
+  // The saddle rides along with the seatpost, and comes off it on the floor.
+  const post = await at('seatpost', [-0.03, 0.1, 0])
+  await drag(post, off(post, 10, -away))
+  assert.ok(!(await on('seatpost')) && (await on('saddle')), `${name}: seatpost`)
+  const s2 = await at('saddle', [0, 0.035, 0])
+  await drag(s2, off(s2, -away * 0.7, 0))
+  assert.ok(!(await on('saddle')), `${name}: saddle still on the post`)
+
+  const ra = await at('rear-axle')
+  await drag(ra, off(ra, -away * 0.8, 10))
+  const rw = await at('rear-wheel', [-0.17, 0.27, 0])
+  await drag(rw, off(rw, 0, away))
+  assert.ok(!(await on('rear-axle')) && !(await on('rear-wheel')), `${name}: rear end`)
+  await shot('4-stripped')
+
+  // Put the fork back by hand: the ghost shows, and it snaps in.
+  const grab = await at('fork', [0.06, -0.19, 0.05])
+  const pivot = await at('fork')
+  const goal = await mountAt('fork')
+  await drag(grab, off(goal, grab.x - pivot.x, grab.y - pivot.y), { hold: true, steps: 10 })
+  await page.waitForTimeout(150)
+  await shot('5-refit')
+  await send('touchEnd', []); await still()
+  assert.ok(await on('fork'), `${name}: fork did not snap in`)
+
+  // And the rest with the buttons.
+  await page.click('#rebuild'); await still()
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().fitted.size), 8)
+  const drift = await page.evaluate(() => Math.max(...[...window.__bike.rig.bodies].map(([id, b]) => b.pos.distanceTo(window.__bike.rig.mountPose(id).pos))))
+  assert.ok(drift < 1e-6, `${name}: a part is out of place`)
+  await page.getByRole('button', { name: 'Rear wheel' }).click()
+  await page.click('#act')
+  assert.equal(await message(), 'Take the rear thru-axle off first.')
+
+  assert.deepEqual(errors, [], `${name}: console errors`)
+  await context.close()
+}
+
+const only = process.env.ONLY?.split(',')
+const names = Object.keys(targets).filter((n) => !only || only.includes(n))
+const results = await Promise.allSettled(names.map((n) => play(n, targets[n])))
+results.forEach((r, i) => console.log(r.status === 'fulfilled' ? 'ok  ' : 'FAIL', names[i], r.reason?.message?.split('\n').slice(0, 4).join(' | ') ?? ''))
+await browser.close()
+process.exit(results.some((r) => r.status === 'rejected') ? 1 : 0)
