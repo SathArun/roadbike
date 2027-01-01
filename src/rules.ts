@@ -17,7 +17,11 @@ export function fitBlockers(id: PartId, on: Fitted): { takeOff: PartId[]; putOn:
   }
 }
 
-const list = (ids: PartId[]) => ids.map((id) => `the ${PARTS[id].name.toLowerCase()}`).join(' and ')
+const list = (ids: PartId[]) => {
+  const names = ids.map((id) => `the ${PARTS[id].name.toLowerCase()}`)
+  const last = names.pop()
+  return names.length ? `${names.join(', ')} and ${last}` : last
+}
 
 /** Why a part can't move right now, or null if it can. */
 export function whyBlocked(id: PartId, on: Fitted): { text: string; blockers: PartId[] } | null {
@@ -44,4 +48,15 @@ export function stripOrder(): PartId[] {
   }
   if (on.size > 1) throw new Error(`Circular dependency between: ${[...on].join(', ')}`)
   return order
+}
+
+/**
+ * Which part a drag should move. Pulling on a tyre, disc or cassette while the
+ * wheel is on the bike means pulling on the wheel.
+ */
+export function dragTarget(id: PartId, on: Fitted): PartId {
+  const parent = PARTS[id].travelsWith
+  return on.has(id) && parent && on.has(parent) && PARTS[id].takeOffFirst.includes(parent)
+    ? dragTarget(parent, on)
+    : id
 }

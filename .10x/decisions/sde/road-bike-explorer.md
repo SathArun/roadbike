@@ -14,3 +14,20 @@ as an alternative to dragging.
 in Chromium, so frame rate and feel need a real phone.
 
 **Left for later:** saving, undo, hints, automatic quality scaling.
+
+# Milestone 2: whole bike and Explore
+
+**Built:** all 39 pieces, 30 cards with tool pictures, Explore and Workshop modes,
+spread slider (whole bike or one group), searchable parts list, list of loose
+parts, take all apart / put all back. About 140,000 triangles.
+
+**Choices worth knowing**
+- Grabbing a tyre, disc or cassette on a fitted wheel pulls the whole wheel.
+- A small part near the finger wins only if it blocks the part being touched.
+- Explore always shows the complete bike and leaves the workshop's state alone.
+- Floor spots are checked for overlaps by a test. Heights are worked out from the
+  shapes.
+
+**Differs from the spec**
+- The seat clamp bolt and quick link don't have their own animation yet.
+- The ordering rules planned for milestone 3 came along with the parts.

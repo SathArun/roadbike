@@ -1,14 +1,19 @@
 import * as THREE from 'three'
 import { LIFT } from '../geometry'
-import { PARTS, PART_IDS, type PartId } from '../parts'
+import { PARTS, PART_IDS, type GroupId, type PartId } from '../parts'
+import { model, turnedBox } from './models'
 
 /**
  * Where every part is, and how it gets there. Lives outside React: it is read and
  * written once per drawn frame.
+ *
+ * `bodies` is the workshop: what is on, off or in between. Explore shows the whole
+ * bike instead, without disturbing that, by blending `shown` between the two.
  */
 type Step =
   | { kind: 'slide'; to: number; secs: number }
   | { kind: 'travel'; to: 'floor' | 'mount'; secs: number; arc: number }
+  | { kind: 'wait'; secs: number }
   | { kind: 'call'; fn: () => void }
 
 interface Body {
@@ -31,6 +36,14 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 /
 export class Rig {
   readonly objects = new Map<PartId, THREE.Group>()
   readonly bodies = new Map<PartId, Body>()
+  /** Where each part is drawn. */
+  readonly shown = new Map<PartId, { pos: THREE.Vector3; quat: THREE.Quaternion }>()
+  /** 1 = Explore, 0 = Workshop, and the value it is heading for. */
+  explore = 1
+  exploreGoal = 1
+  spread = 0
+  spreadGoal = 0
+  scope: GroupId | null = null
   held: PartId | null = null
   /** With reduced motion, things jump to where they are going. */
   calm = false
@@ -41,8 +54,9 @@ export class Rig {
         mode: 'mounted', slide: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion(),
         steps: [], t: 0, from: null, wiggle: 0,
       })
+      this.shown.set(id, { pos: new THREE.Vector3(), quat: new THREE.Quaternion() })
     }
-    this.place()
+    this.tick(0)
   }
 
   body(id: PartId) { return this.bodies.get(id)! }
@@ -62,9 +76,60 @@ export class Rig {
     return parent ? d.applyQuaternion(this.body(parent).quat) : d
   }
 
+  /** Resting on the floor: middle over its spot, lowest point touching the ground. */
   floorPose(id: PartId) {
-    const { pos, rot } = PARTS[id].floor
-    return { pos: V(pos), quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)) }
+    const { at, rot } = PARTS[id].floor
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot))
+    const own = turnedBox(id, id)
+    const middle = own.getCenter(new THREE.Vector3())
+    // Anything still attached has to clear the floor as well.
+    let low = own.min.y
+    const offsets = new Map<PartId, THREE.Vector3>([[id, new THREE.Vector3()]])
+    for (const child of PART_IDS) {
+      const base = PARTS[child].travelsWith && offsets.get(PARTS[child].travelsWith!)
+      if (!base || this.body(child).mode !== 'mounted') continue
+      const offset = base.clone().add(V(PARTS[child].mount))
+      offsets.set(child, offset)
+      low = Math.min(low, turnedBox(child, id).min.y + offset.clone().applyQuaternion(quat).y)
+    }
+    return { pos: new THREE.Vector3(at[0] - middle.x, 0.002 - low, at[1] - middle.z), quat }
+  }
+
+  /** Where a part sits on the finished bike, spread apart as Explore asks. */
+  private explorePos(id: PartId, spread = this.spread) {
+    const pos = new THREE.Vector3(0, LIFT, 0)
+    for (let p: PartId | null = id; p; p = PARTS[p].travelsWith) {
+      pos.add(V(PARTS[p].mount))
+      if (!this.scope || PARTS[p].group === this.scope) pos.addScaledVector(V(PARTS[p].spread), spread)
+    }
+    return pos
+  }
+
+  /** Box around a part as drawn. */
+  bounds(id: PartId) {
+    const { pos, quat } = this.shown.get(id)!
+    return model(id).box.clone().applyMatrix4(new THREE.Matrix4().compose(pos, quat, new THREE.Vector3(1, 1, 1)))
+  }
+
+  /** Box around a part once everything has finished moving. */
+  finalBounds(id: PartId, fitted: ReadonlySet<PartId>) {
+    const pose = (p: PartId): { pos: THREE.Vector3; quat: THREE.Quaternion } => {
+      if (this.exploreGoal === 1) return { pos: this.explorePos(p, this.spreadGoal), quat: new THREE.Quaternion() }
+      const parent = PARTS[p].travelsWith
+      if (!parent) return { pos: new THREE.Vector3(0, LIFT, 0), quat: new THREE.Quaternion() }
+      if (!fitted.has(p)) return this.floorPose(p)
+      const on = pose(parent)
+      return { pos: V(PARTS[p].mount).applyQuaternion(on.quat).add(on.pos), quat: on.quat }
+    }
+    const { pos, quat } = pose(id)
+    return model(id).box.clone().applyMatrix4(new THREE.Matrix4().compose(pos, quat, new THREE.Vector3(1, 1, 1)))
+  }
+
+  /** On the bike and not moving, all the way down to the frame. */
+  settled(id: PartId): boolean {
+    const b = this.body(id)
+    const parent = PARTS[id].travelsWith
+    return b.mode === 'mounted' && b.slide === 0 && (!parent || this.settled(parent))
   }
 
   /** Put a part exactly where the finger wants it. */
@@ -89,32 +154,44 @@ export class Rig {
 
   springBack(id: PartId) { this.run(id, [{ kind: 'slide', to: 0, secs: 0.22 }]) }
 
-  toFloor(id: PartId, done?: () => void) {
-    const steps: Step[] = []
+  toFloor(id: PartId, delay = 0) {
+    const steps: Step[] = [{ kind: 'wait', secs: delay }]
     const b = this.body(id)
     if (b.mode === 'mounted') steps.push({ kind: 'slide', to: PARTS[id].slide.length, secs: 0.4 })
-    steps.push({ kind: 'travel', to: 'floor', secs: 0.5, arc: 0.06 })
-    if (done) steps.push({ kind: 'call', fn: done })
+    steps.push({ kind: 'travel', to: 'floor', secs: 0.5, arc: 0.06 }, { kind: 'call', fn: () => this.settle(id) })
     this.run(id, steps)
   }
 
-  toMount(id: PartId, done?: () => void) {
-    const steps: Step[] = []
+  toMount(id: PartId, done?: () => void, delay = 0) {
+    const steps: Step[] = [{ kind: 'wait', secs: delay }]
     if (this.body(id).mode === 'free') steps.push({ kind: 'travel', to: 'mount', secs: 0.45, arc: 0.04 })
-    steps.push({ kind: 'slide', to: 0, secs: 0.3 })
-    if (done) steps.push({ kind: 'call', fn: done })
+    steps.push({ kind: 'slide', to: 0, secs: 0.3 }, { kind: 'call', fn: () => { this.settle(id); done?.() } })
     this.run(id, steps)
+  }
+
+  /** What a loose part rests on changes as things are added to it or taken off. */
+  private settle(id: PartId) {
+    for (let p = PARTS[id].travelsWith; p; p = PARTS[p].travelsWith) {
+      const b = this.body(p)
+      if (b.mode === 'free' && !b.steps.length && this.held !== p) {
+        this.run(p, [{ kind: 'travel', to: 'floor', secs: 0.2, arc: 0 }])
+      }
+    }
   }
 
   wiggle(id: PartId) { this.body(id).wiggle = 0.45 }
 
   get busy() {
-    if (this.held) return true
+    if (this.held || this.explore !== this.exploreGoal || this.spread !== this.spreadGoal) return true
     for (const b of this.bodies.values()) if (b.steps.length || b.wiggle > 0) return true
     return false
   }
 
   tick(dt: number) {
+    const near = (v: number, goal: number, step: number) =>
+      this.calm || Math.abs(goal - v) <= step ? goal : v + Math.sign(goal - v) * step
+    this.explore = near(this.explore, this.exploreGoal, dt / 0.55)
+    this.spread = near(this.spread, this.spreadGoal, dt / 0.3)
     for (const id of PART_IDS) {
       const b = this.body(id)
       if (b.wiggle > 0) b.wiggle = this.calm ? 0 : Math.max(0, b.wiggle - dt)
@@ -138,8 +215,10 @@ export class Rig {
       return
     }
     b.from ??= { slide: b.slide, pos: b.pos.clone(), quat: b.quat.clone() }
-    b.t = this.calm ? 1 : Math.min(1, b.t + dt / step.secs)
-    if (step.kind === 'slide') {
+    b.t = this.calm || step.secs === 0 ? 1 : Math.min(1, b.t + dt / step.secs)
+    if (step.kind === 'wait') {
+      if (b.t < 1) return
+    } else if (step.kind === 'slide') {
       b.slide = b.from.slide + (step.to - b.from.slide) * ease(b.t)
     } else {
       const goal = step.to === 'floor' ? this.floorPose(id) : this.mountPose(id, PARTS[id].slide.length)
@@ -161,10 +240,21 @@ export class Rig {
   }
 
   private place() {
-    for (const [id, o] of this.objects) {
+    const k = easeInOut(this.explore)
+    const still = new THREE.Quaternion()
+    for (const id of PART_IDS) {
       const b = this.body(id)
-      o.position.copy(b.pos)
-      o.quaternion.copy(b.quat)
+      const s = this.shown.get(id)!
+      s.pos.copy(b.pos)
+      s.quat.copy(b.quat)
+      if (k > 0) {
+        s.pos.lerp(this.explorePos(id), k)
+        s.quat.slerp(still, k)
+      }
+      const o = this.objects.get(id)
+      if (!o) continue
+      o.position.copy(s.pos)
+      o.quaternion.copy(s.quat)
       if (b.wiggle > 0) o.position.x += Math.sin(b.wiggle * 48) * 0.009 * (b.wiggle / 0.45)
     }
   }

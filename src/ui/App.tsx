@@ -1,14 +1,17 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import { PARTS, REMOVABLE } from '../parts'
-import { stripOrder, whyBlocked } from '../rules'
+import { card } from '../cards'
+import { GROUPS, PARTS, REMOVABLE, type PartId } from '../parts'
+import { whyBlocked } from '../rules'
 import { Scene, actions } from '../scene/Scene'
-import { useBike } from '../store'
+import { useBike, type Mode } from '../store'
+import { Finder } from './Finder'
+import { ToolIcon } from './ToolIcon'
 
 function hasWebGL() {
   try { return !!document.createElement('canvas').getContext('webgl2') } catch { return false }
 }
 
-/** If 3D fails, say so and keep the part descriptions usable. */
+/** If 3D fails, say so and keep the part cards usable. */
 class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
@@ -17,32 +20,101 @@ class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 const NoScene = () => (
-  <p className="no3d">This browser can’t show the 3D bike. You can still choose a part below to read about it.</p>
+  <p className="no3d">This browser can’t show the 3D bike. You can still use “Find a part” to read about each one.</p>
 )
 
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+const TURN_ZOOM = coarse ? 'Drag to turn the bike, and pinch to zoom.' : 'Drag to turn the bike, and scroll to zoom.'
 
 function Message() {
   const message = useBike((s) => s.message)
   useEffect(() => {
     if (!message) return
-    const t = setTimeout(useBike.getState().hush, 3500)
+    const t = setTimeout(useBike.getState().hush, 4000)
     return () => clearTimeout(t)
   }, [message])
   return <p className="message" role="status">{message && <span key={message.key}>{message.text}</span>}</p>
 }
 
-function Panel() {
-  const { fitted, selected, select, say } = useBike()
+function Modes() {
+  const { mode, setMode } = useBike()
+  const names: Record<Mode, string> = { explore: 'Explore', workshop: 'Workshop' }
+  return (
+    <div className="modes" role="group" aria-label="Mode">
+      {(Object.keys(names) as Mode[]).map((m) => (
+        <button key={m} id={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{names[m]}</button>
+      ))}
+    </div>
+  )
+}
+
+function Spread() {
+  const { spread, scope, selected, setSpread, setScope } = useBike()
+  const group = selected && PARTS[selected].group !== 'frame' ? PARTS[selected].group : null
+  // The narrower choice follows the chosen part.
+  useEffect(() => { if (scope && scope !== group) setScope(group) }, [scope, group, setScope])
+  return (
+    <div className="spread">
+      <label htmlFor="spread">Spread apart</label>
+      <input id="spread" type="range" min="0" max="100" value={Math.round(spread * 100)} onChange={(e) => setSpread(Number(e.target.value) / 100)} />
+      <button id="scope" disabled={!group} aria-pressed={scope !== null} onClick={() => setScope(scope ? null : group)}>
+        {scope ? `Only: ${GROUPS[scope]}` : 'Whole bike'}
+      </button>
+    </div>
+  )
+}
+
+function ExplorePanel() {
+  const { selected, select, setMode } = useBike()
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => { scroller.current?.scrollTo(0, 0) }, [selected])
+  if (!selected) {
+    return (
+      <>
+        <Spread />
+        <div className="read">
+          <h2>Tap any part to see what it does</h2>
+          <p>{TURN_ZOOM} Slide “Spread apart” to see how everything fits together.</p>
+          <p>When you’re ready to take it to pieces, switch to Workshop.</p>
+        </div>
+      </>
+    )
+  }
+  const part = PARTS[selected]
+  const c = card(part.card)
+  return (
+    <>
+      <Spread />
+      <div className="read" ref={scroller} tabIndex={0} aria-label={`About the ${part.name.toLowerCase()}`}>
+        <div className="title">
+          <h2>{part.name}</h2>
+          <button id="zoom" onClick={() => actions.find(selected)}>Zoom in</button>
+          <button id="done" onClick={() => select(null)}>Done</button>
+        </div>
+        <p className="what">{c.what}</p>
+        <h3>What it does</h3><p>{c.does}</p>
+        <h3>How it works</h3><p>{c.works}</p>
+        <h3>Signs of wear</h3><p>{c.wear}</p>
+        <h3>How it comes off</h3><p>{c.off}</p>
+        <div className="tool"><ToolIcon tool={c.tool.icon} /><p>{c.tool.name}</p></div>
+        {c.care && <div className="care"><h3>Take care</h3><p>{c.care}</p></div>}
+        {part.travelsWith && <button className="main" onClick={() => setMode('workshop')}>Try it in the workshop</button>}
+      </div>
+    </>
+  )
+}
+
+function WorkshopPanel() {
+  const { fitted, selected, select, say, setMode } = useBike()
   const off = REMOVABLE.filter((id) => !fitted.has(id))
   const part = selected && PARTS[selected]
   const isOn = selected !== null && fitted.has(selected)
 
-  // Choosing a part on the bike brings its button into view.
+  // Choosing a loose part on the floor brings its button into view.
   const chips = useRef<HTMLDivElement>(null)
   useEffect(() => {
     chips.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
-  }, [selected])
+  }, [selected, off.length])
 
   const act = () => {
     if (!selected) return
@@ -53,60 +125,64 @@ function Panel() {
     } else if (isOn) actions.remove(selected)
     else actions.fit(selected)
   }
-  const rebuild = () => {
-    for (const id of stripOrder().reverse()) if (!fitted.has(id)) actions.fit(id)
-  }
 
   return (
-    <section className="panel" aria-label="Parts">
+    <>
       <div className="card">
         {part ? (
           <>
             <h2>{part.name}</h2>
-            <p>{part.blurb}</p>
-            {part.travelsWith && (
-              <button id="act" className="main" onClick={act}>{isOn ? 'Take it off' : 'Put it back'}</button>
-            )}
+            <p>{card(part.card).what} {isOn && card(part.card).off}</p>
+            <div className="do">
+              {part.travelsWith && <button id="act" className="main" onClick={act}>{isOn ? 'Take it off' : 'Put it back'}</button>}
+              <button id="more" onClick={() => setMode('explore')}>Read more</button>
+            </div>
           </>
         ) : (
           <>
             <h2>Pull the bike apart</h2>
-            <p>
-              Drag a part to pull it off, then drag it back to refit it.{' '}
-              {coarse ? 'Drag an empty spot to turn the bike, and pinch to zoom.' : 'Drag an empty spot to turn the bike, and scroll to zoom.'}{' '}
-              Start with the red axle in the front wheel.
-            </p>
+            <p>Drag a part to pull it off, then drag it back to refit it. Some parts are blocked until others come off. Try a pedal, or the red axle in the front wheel.</p>
           </>
         )}
       </div>
-      <div className="chips" ref={chips}>
-        {REMOVABLE.map((id) => (
-          <button key={id} aria-pressed={selected === id} className={fitted.has(id) ? '' : 'off'} onClick={() => select(selected === id ? null : id)}>
-            {PARTS[id].name}{!fitted.has(id) && <small> off</small>}
-          </button>
+      <div className="chips" ref={chips} role="group" aria-label="Parts that are off">
+        {off.length === 0 && <p>Parts you take off are listed here.</p>}
+        {off.map((id) => (
+          <button key={id} aria-pressed={selected === id} onClick={() => { select(id); actions.find(id) }}>{PARTS[id].name}</button>
         ))}
       </div>
       <div className="foot">
-        <span>{off.length === 0 ? 'All parts on' : `${off.length} of ${REMOVABLE.length} parts off`}</span>
-        <button id="rebuild" disabled={off.length === 0} onClick={rebuild}>Put it all back</button>
+        <span>{off.length === 0 ? 'All parts on' : `${off.length} of ${REMOVABLE.length} off`}</span>
+        <button id="strip" disabled={off.length === REMOVABLE.length} onClick={actions.strip}>Take all apart</button>
+        <button id="rebuild" disabled={off.length === 0} onClick={actions.rebuild}>Put all back</button>
       </div>
-    </section>
+    </>
   )
 }
 
 export function App() {
   const [webgl] = useState(hasWebGL)
+  const [finding, setFinding] = useState(false)
+  const { mode, select } = useBike()
+  const pick = (id: PartId) => { select(id); actions.find(id) }
   return (
-    <main>
-      <div className="stage" role="img" aria-label="3D road bike on a stand. Use the part buttons to take it apart without dragging.">
+    <main className={mode}>
+      <div className="stage" role="img" aria-label="3D road bike on a stand. Use Find a part to reach every part without dragging.">
         {webgl ? <Guard><Scene /></Guard> : <NoScene />}
       </div>
       <header>
         <h1>Road bike workshop</h1>
-        <button id="view" onClick={actions.resetView}>Reset view</button>
+        <Modes />
       </header>
       <Message />
-      <Panel />
+      <div className="view">
+        <button id="find" onClick={() => setFinding(true)}>Find a part</button>
+        <button id="view" onClick={actions.resetView}>Reset view</button>
+      </div>
+      <section className="panel" aria-label={mode === 'explore' ? 'About this part' : 'Workshop'}>
+        {mode === 'explore' ? <ExplorePanel /> : <WorkshopPanel />}
+      </section>
+      {finding && <Finder close={() => setFinding(false)} pick={pick} />}
     </main>
   )
 }

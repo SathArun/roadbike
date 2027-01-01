@@ -1,23 +1,27 @@
 # Road bike workshop
 
-A 3D road bike for the browser. Pull it apart by touch, see what each part does,
-and put it back together.
+A 3D road bike for the browser, in 39 pieces.
 
-**Now:** touch prototype, with the frame and 7 removable parts.
-**Plan:** [design spec](.10x/specs/2026-12-31-road-bike-explorer-design.md)
+- **Explore:** tap a part to read what it does, how it works, signs of wear, how it
+  comes off and with which tool. A slider spreads the bike apart.
+- **Workshop:** pull parts off by touch, in a realistic order, and put them back.
+
+[Design spec](.10x/specs/2026-12-31-road-bike-explorer-design.md) ·
+[Status](.10x/status.md)
 
 ```sh
 npm install
 npm run dev      # also prints an address to open on a phone on the same Wi-Fi
-npm test         # part-order rules
+npm test         # part order, shapes and floor layout
 npm run e2e      # real touch events on emulated phones (needs Playwright)
 npm run build    # one self-contained file: dist/index.html
 ```
 
 | Where | What |
 |---|---|
-| `src/parts.ts` | Every part: what it travels with, order, position, slide path, text |
+| `src/parts.ts` | Every part: what it travels with, order, position, slide path, floor spot |
+| `src/cards.ts` | The text on the part cards |
 | `src/rules.ts` | What can move, and why not |
 | `src/scene/gestures.ts` | All touch and mouse handling |
 | `src/scene/rig.ts` | Where each part is, and its animation |
-| `src/scene/models.tsx` | Part shapes |
+| `src/scene/models.ts` | Part shapes |

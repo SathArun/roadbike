@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PARTS, PART_IDS, REMOVABLE, type PartId } from './parts'
-import { stripOrder, whyBlocked } from './rules'
+import { dragTarget, stripOrder, whyBlocked } from './rules'
 
 const all = () => new Set<PartId>(PART_IDS)
 
@@ -13,8 +13,25 @@ describe('rules', () => {
     expect(whyBlocked('front-wheel', all())).toEqual({
       text: 'Take the front thru-axle off first.', blockers: ['front-axle'],
     })
-    expect(whyBlocked('fork', all())?.blockers).toEqual(['front-wheel'])
+    expect(whyBlocked('fork', all())?.blockers).toEqual(['stem', 'front-wheel'])
     expect(whyBlocked('frame', all())).not.toBeNull()
+  })
+
+  it('lets the chain come off at any time, but not go on without its gears', () => {
+    const on = all()
+    expect(whyBlocked('chain', on)).toBeNull()
+    for (const id of ['chain', 'rear-derailleur'] as const) on.delete(id)
+    expect(whyBlocked('chain', on)?.text).toBe('Put the rear derailleur back first.')
+  })
+
+  it('pulls the wheel when you grab its tyre, disc or gears', () => {
+    const on = all()
+    expect(dragTarget('front-tyre', on)).toBe('front-wheel')
+    expect(dragTarget('cassette', on)).toBe('rear-wheel')
+    expect(dragTarget('chainrings', on)).toBe('right-crank')
+    expect(dragTarget('chain', on)).toBe('chain')
+    on.delete('front-wheel')
+    expect(dragTarget('front-tyre', on)).toBe('front-tyre')
   })
 
   it('needs the fork back before the front wheel', () => {

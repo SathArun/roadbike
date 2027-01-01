@@ -2,32 +2,88 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { BB, LIFT } from '../geometry'
-import { PART_IDS, type PartId } from '../parts'
+import { PARTS, PART_IDS, type PartId } from '../parts'
+import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
 import { Gestures } from './gestures'
-import { MODELS } from './models'
+import { hoses, model, slackChain } from './models'
 import { Rig } from './rig'
+import { COLOURS, type Solid } from './shapes'
 
 /** One rig for the page. Buttons in the panel move parts through it too. */
 export const rig = new Rig()
-let cameraRig: CameraRig | null = null
+let cam: CameraRig | null = null
 let wake = () => {}
 
-export const actions = {
-  remove(id: PartId) { useBike.getState().setFitted(id, false); rig.toFloor(id); wake() },
-  fit(id: PartId) { useBike.getState().setFitted(id, true); rig.toMount(id); wake() },
-  wiggle(id: PartId) { rig.wiggle(id); wake() },
-  resetView() { cameraRig?.home(); wake() },
+const corners = (b: THREE.Box3) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(
+  i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z,
+))
+const finalCorners = (id: PartId) => corners(rig.finalBounds(id, useBike.getState().fitted))
+/** Every part, and the foot of the stand. The view widens as parts reach the floor. */
+const everything = () => {
+  const { mode, fitted } = useBike.getState()
+  // The stand fits between the corner buttons. Parts on the floor would be under them.
+  if (cam) cam.bottom = mode === 'workshop' && fitted.size < PART_IDS.length ? 60 : 26
+  return [...PART_IDS.flatMap(finalCorners), new THREE.Vector3(0, 0, 0.15)]
 }
 
-// Tests render in software, so they use a small shadow map and plain pixels.
-const SHADOW: [number, number] = import.meta.env.MODE === 'e2e' ? [512, 512] : [2048, 2048]
+export const actions = {
+  remove(id: PartId) {
+    useBike.getState().setFitted(id, false)
+    rig.toFloor(id)
+    actions.landed(id)
+  },
+  fit(id: PartId) {
+    useBike.getState().setFitted(id, true)
+    rig.toMount(id)
+    wake()
+  },
+  /** Keep a part that has just been put down in the picture. */
+  landed(id: PartId) {
+    const all = everything()
+    cam?.include(finalCorners(id), all)
+    wake()
+  },
+  strip() {
+    stripOrder().filter((id) => useBike.getState().fitted.has(id)).forEach((id, i) => {
+      useBike.getState().setFitted(id, false)
+      rig.toFloor(id, i * 0.07)
+    })
+    actions.resetView()
+  },
+  rebuild() {
+    stripOrder().reverse().filter((id) => !useBike.getState().fitted.has(id)).forEach((id, i) => {
+      useBike.getState().setFitted(id, true)
+      rig.toMount(id, undefined, i * 0.07)
+    })
+    actions.resetView()
+  },
+  wiggle(id: PartId) { rig.wiggle(id); wake() },
+  resetView() { cam?.home(everything()); wake() },
+  /** Bring a part chosen from a list into view. */
+  find(id: PartId) {
+    const { mode, fitted } = useBike.getState()
+    const box = rig.finalBounds(id, fitted)
+    if (mode === 'workshop' && !fitted.has(id)) {
+      // Show where it goes as well, ready to be dragged there.
+      const { pos } = rig.mountPose(id)
+      cam?.show([...corners(box), pos, pos.clone().add(new THREE.Vector3(0, 0.15, 0))])
+    } else {
+      const z = box.getCenter(new THREE.Vector3()).z
+      cam?.focus(box, Math.abs(z) < 0.025 || (mode === 'workshop' && box.min.y < LIFT / 2) ? 0 : Math.sign(z))
+    }
+    wake()
+  },
+}
+
+// Tests render in software, so they skip shadows and smoothing.
+const TEST = import.meta.env.MODE === 'e2e'
 const GHOST = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false })
 const GHOST_NEAR = new THREE.MeshBasicMaterial({ color: '#0fa05a', transparent: true, opacity: 0.8, depthWrite: false })
 
 /** Rings that point out what is in the way, drawn over everything else. */
-const RINGS = Array.from({ length: 3 }, () => {
+const RINGS = Array.from({ length: 4 }, () => {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.82, 1, 48),
     new THREE.MeshBasicMaterial({ color: '#e3262e', depthTest: false, transparent: true }),
@@ -36,51 +92,123 @@ const RINGS = Array.from({ length: 3 }, () => {
   return ring
 })
 
+const Solids = ({ of }: { of: Solid[] }) => of.map(({ g, c }, i) => (
+  <mesh key={i} geometry={g} castShadow>
+    <meshStandardMaterial {...COLOURS[c]} side={c === 'rubber' ? THREE.DoubleSide : THREE.FrontSide} />
+  </mesh>
+))
+
+function PartModel({ id }: { id: PartId }) {
+  const { solids } = model(id)
+  return (
+    <group userData={{ part: id }} ref={(o) => { if (o) rig.objects.set(id, o); else rig.objects.delete(id) }}>
+      {id === 'chain' ? <Chain /> : <Solids of={solids} />}
+      {/* Invisible disc, so a finger between the spokes still takes hold of the wheel. */}
+      {(id === 'front-wheel' || id === 'rear-wheel') && (
+        <mesh visible={false} rotation-x={Math.PI / 2}><cylinderGeometry args={[0.31, 0.31, 0.016, 32]} /></mesh>
+      )}
+    </group>
+  )
+}
+
+/** Hangs slack while the rear wheel is out. */
+function Chain() {
+  const slack = useBike((s) => s.mode === 'workshop' && s.fitted.has('chain') && !s.fitted.has('rear-wheel'))
+  const loose = useMemo(slackChain, [])
+  return <Solids of={slack ? loose : model('chain').solids} />
+}
+
+const HOSES = hoses()
+
 function Bike() {
   const { camera, gl, scene, size, invalidate } = useThree()
   const gestures = useRef<Gestures | null>(null)
   const ghost = useRef<{ part: PartId; object: THREE.Object3D } | null>(null)
-  const cam = useMemo(() => new CameraRig(camera as THREE.PerspectiveCamera), [camera])
+  const hoseRefs = useRef<(THREE.Group | null)[]>([])
+  const view = useMemo(() => new CameraRig(camera as THREE.PerspectiveCamera), [camera])
 
   useEffect(() => {
     const calm = matchMedia('(prefers-reduced-motion: reduce)')
     const setCalm = () => { rig.calm = calm.matches }
     setCalm()
     calm.addEventListener('change', setCalm)
-    cameraRig = cam
+    cam = view
     wake = invalidate
-    const g = new Gestures(gl.domElement, rig, cam, invalidate)
+    const g = new Gestures(gl.domElement, rig, view, invalidate, actions.landed)
     gestures.current = g
     const detach = g.attach()
-    if (import.meta.env.MODE === 'e2e') Object.assign(window, { __bike: { g, rig, cam, store: useBike } })
+    if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl } })
     return () => { calm.removeEventListener('change', setCalm); detach() }
-  }, [cam, gl, invalidate])
+  }, [view, gl, invalidate])
 
-  useEffect(() => { cam.resize(size.width / size.height); invalidate() }, [cam, size, invalidate])
-
-  // Light up the chosen part, and anything in its way.
-  const selected = useBike((s) => s.selected)
-  const blockers = useBike((s) => s.message?.blockers)
   useEffect(() => {
-    for (const [id, object] of rig.objects) {
-      const glow = blockers?.includes(id) ? '#ff2a2a' : id === selected ? '#2f7bff' : null
-      object.traverse((o) => {
-        const m = (o as THREE.Mesh).material
-        if (!(m instanceof THREE.MeshStandardMaterial)) return
-        m.emissive.set(glow ?? '#000000')
-        m.emissiveIntensity = blockers?.includes(id) ? 0.9 : 0.55
-      })
+    view.resize(size.width, size.height)
+    if (view.untouched) view.home(everything(), true)
+    invalidate()
+  }, [view, size, invalidate])
+
+  const mode = useBike((s) => s.mode)
+  const spread = useBike((s) => s.spread)
+  const scope = useBike((s) => s.scope)
+  const first = useRef(true)
+  useEffect(() => {
+    gestures.current?.cancelAll()
+    rig.exploreGoal = mode === 'explore' ? 1 : 0
+    if (first.current) first.current = false
+    else view.home(everything())
+    invalidate()
+  }, [mode, view, invalidate])
+  useEffect(() => {
+    const opening = rig.spreadGoal === 0 && spread > 0
+    rig.spreadGoal = spread
+    rig.scope = scope
+    // Most parts spread sideways, which is hard to see from the side.
+    if (opening && Math.abs(Math.sin(view.az)) < 0.6) view.glide({ az: 0.85 })
+    if (spread > 0) {
+      const points = everything()
+      view.include(points, points)
     }
     invalidate()
-  }, [selected, blockers, invalidate])
+  }, [spread, scope, view, invalidate])
+
+  // Explore fades everything but the chosen part. The workshop lights it up, along
+  // with anything in its way.
+  const selected = useBike((s) => s.selected)
+  const blockers = useBike((s) => s.message?.blockers)
+  const fitted = useBike((s) => s.fitted)
+  useEffect(() => {
+    const paint = (object: THREE.Object3D, fade: boolean, glow: string | null) => object.traverse((o) => {
+      const m = (o as THREE.Mesh).material
+      if (!(m instanceof THREE.MeshStandardMaterial)) return
+      if (m.transparent !== fade) m.needsUpdate = true
+      m.transparent = fade
+      m.opacity = fade ? 0.13 : 1
+      m.depthWrite = !fade
+      m.emissive.set(glow ?? '#000000')
+      m.emissiveIntensity = blockers?.includes(object.userData.part) ? 0.9 : 0.55
+      o.castShadow = !fade
+    })
+    const reading = mode === 'explore' && selected !== null
+    for (const [id, object] of rig.objects) {
+      const glow = mode === 'explore' ? null : blockers?.includes(id) ? '#ff2a2a' : id === selected ? '#2f7bff' : null
+      paint(object, reading && id !== selected, glow)
+    }
+    for (const h of hoseRefs.current) if (h) paint(h, reading, null)
+    invalidate()
+    // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
+  }, [selected, blockers, mode, fitted, invalidate])
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 1 / 20)
     const g = gestures.current
     if (!g) return
-    cam.tick(dt, rig.calm)
+    view.tick(dt, rig.calm)
     g.tick(dt)
     rig.tick(dt)
+
+    hoseRefs.current.forEach((h, i) => {
+      if (h) h.visible = rig.explore === 1 ? rig.spread === 0 : rig.explore === 0 && HOSES[i].needs.every((id) => rig.settled(id))
+    })
 
     if (ghost.current && ghost.current.part !== g.ghost?.part) {
       scene.remove(ghost.current.object)
@@ -104,32 +232,28 @@ function Bike() {
         }
       })
     }
+
     const inTheWay = useBike.getState().message?.blockers ?? []
     RINGS.forEach((ring, i) => {
       const id = inTheWay[i]
       ring.visible = id !== undefined
       if (!id) return
-      const pos = rig.body(id).pos
+      rig.bounds(id).getCenter(ring.position)
       const pulse = rig.calm ? 1 : 1 + 0.16 * Math.sin(clock.elapsedTime * 7)
-      ring.position.copy(pos)
       ring.quaternion.copy(camera.quaternion)
       // About 24 px across at any zoom.
-      ring.scale.setScalar(pulse * 24 * (camera.position.distanceTo(pos) * 0.536) / size.height)
+      ring.scale.setScalar(pulse * 24 * (camera.position.distanceTo(ring.position) * 0.536) / size.height)
     })
-    if (rig.busy || cam.busy || (inTheWay.length > 0 && !rig.calm)) invalidate()
+    if (rig.busy || view.busy || (inTheWay.length > 0 && !rig.calm)) invalidate()
   })
 
   return (
     <>
       {RINGS.map((ring, i) => <primitive key={i} object={ring} />)}
-      {PART_IDS.map((id) => {
-        const Model = MODELS[id]
-        return (
-          <group key={id} userData={{ part: id }} ref={(o) => { if (o) rig.objects.set(id, o); else rig.objects.delete(id) }}>
-            <Model />
-          </group>
-        )
-      })}
+      {PART_IDS.map((id) => <PartModel key={id} id={id} />)}
+      {HOSES.map(({ solids }, i) => (
+        <group key={i} position-y={LIFT} ref={(o) => { hoseRefs.current[i] = o }}><Solids of={solids} /></group>
+      ))}
     </>
   )
 }
@@ -151,20 +275,20 @@ function Stand() {
 export function Scene() {
   return (
     <Canvas
-      frameloop="demand" dpr={import.meta.env.MODE === 'e2e' ? 1 : [1, 2]} shadows="percentage" flat
-      camera={{ fov: 30, near: 0.1, far: 40 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+      frameloop="demand" dpr={TEST ? 0.6 : [1, 2]} shadows={TEST ? false : 'percentage'} flat
+      camera={{ fov: 30, near: 0.05, far: 40 }}
+      gl={{ antialias: !TEST, alpha: true, powerPreference: 'high-performance' }}
     >
       <hemisphereLight args={['#ffffff', '#ffdf80', 1.9]} />
       <directionalLight
-        position={[1.4, 3.6, 2.4]} intensity={2.6} castShadow shadow-mapSize={SHADOW} shadow-bias={-0.0004}
-        shadow-camera-left={-1.5} shadow-camera-right={1.5} shadow-camera-top={1.7} shadow-camera-bottom={-1.6} shadow-camera-far={8}
+        position={[1.4, 4.2, 2.6]} intensity={2.6} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.004}
+        shadow-camera-left={-1.7} shadow-camera-right={1.7} shadow-camera-top={2} shadow-camera-bottom={-2.1} shadow-camera-far={9}
       />
       <directionalLight position={[-2, 1.5, -2.5]} intensity={1.1} />
       <Bike />
       <Stand />
       <mesh rotation-x={-Math.PI / 2} receiveShadow>
-        <planeGeometry args={[12, 12]} /><shadowMaterial color="#7a4b00" opacity={0.3} />
+        <planeGeometry args={[14, 14]} /><shadowMaterial color="#7a4b00" opacity={0.3} />
       </mesh>
     </Canvas>
   )

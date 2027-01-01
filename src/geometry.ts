@@ -31,3 +31,17 @@ export const SEAT_TOP: V3 = add(BB, mul(SEAT_UP, 0.5))
 
 /** The bike is held this far off the floor so that wheels can drop out. */
 export const LIFT = 0.28
+
+/** Unit vector along the stem, which rises 11 degrees. */
+export const STEM_DIR: V3 = [Math.cos(rad(11)), Math.sin(rad(11)), 0]
+/** Unit vector along the right crank. The left one points the other way. */
+export const PEDAL_DIR: V3 = [Math.cos(rad(-25)), Math.sin(rad(-25)), 0]
+
+/** Radius at which a chain sits on a gear with this many teeth. */
+export const gearRadius = (teeth: number) => 0.0127 / (2 * Math.sin(Math.PI / teeth))
+export const COGS = [11, 12, 13, 14, 15, 17, 19, 21, 24, 27, 30, 34]
+/** Sideways position of a cog, smallest first, relative to the wheel centre. */
+export const cogZ = (i: number) => 0.0598 - i * 0.0036
+export const RINGS = { big: { teeth: 52, z: 0.0485 }, small: { teeth: 36, z: 0.041 } }
+/** The rear derailleur's two small wheels, relative to the rear axle. */
+export const JOCKEY = { r: 0.021, guide: [0.012, -0.095] as const, tension: [0.045, -0.163] as const }

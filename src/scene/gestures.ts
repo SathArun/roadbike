@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { PARTS, REMOVABLE, type PartId } from '../parts'
-import { whyBlocked } from '../rules'
+import { dragTarget, whyBlocked } from '../rules'
 import { useBike } from '../store'
 import type { CameraRig } from './camera'
 import type { Rig } from './rig'
@@ -49,6 +49,8 @@ export class Gestures {
     private rig: Rig,
     private cam: CameraRig,
     private wake: () => void,
+    /** A part has just been dropped on the floor. */
+    private dropped: (id: PartId) => void,
   ) {}
 
   attach() {
@@ -157,12 +159,12 @@ export class Gestures {
   // --- dragging parts -----------------------------------------------------
 
   private begin(m: Extract<Mode, { is: 'pending' }>, p: P) {
-    const part = m.hit
-    if (!part || PARTS[part].travelsWith === null) {
+    const { mode, fitted, select, say, hush } = useBike.getState()
+    const part = m.hit && dragTarget(m.hit, fitted)
+    if (mode === 'explore' || !part || PARTS[part].travelsWith === null) {
       this.mode = { is: 'orbit', id: m.id, last: p }
       return
     }
-    const { fitted, select, say, hush } = useBike.getState()
     select(part)
     const blocked = whyBlocked(part, fitted)
     const isOn = fitted.has(part)
@@ -205,7 +207,7 @@ export class Gestures {
     if (Math.abs(view.dot(this.rig.slideDir(part))) < 0.7) return
     this.cameraBefore ??= this.cam.az
     const side = this.rig.body(part).pos.x >= 0 ? 1 : -1
-    this.cam.swingTo(side * 1.15)
+    this.cam.glide({ az: side * 1.15 })
   }
 
   /** Called every frame, because the camera may move under a still finger. */
@@ -262,6 +264,7 @@ export class Gestures {
     } else {
       this.rig.toFloor(m.part)
       setFitted(m.part, false)
+      this.dropped(m.part)
     }
   }
 
@@ -278,34 +281,62 @@ export class Gestures {
   private release() {
     this.rig.held = null
     this.ghost = null
-    if (this.cameraBefore !== null) this.cam.swingTo(this.cameraBefore)
+    if (this.cameraBefore !== null) this.cam.glide({ az: this.cameraBefore })
     this.cameraBefore = null
   }
 
   // --- finding things -----------------------------------------------------
 
-  /** Which part is under a finger, allowing for thin parts and big fingertips. */
+  /**
+   * Which part is under a finger, allowing for thin parts and big fingertips.
+   * A small part near the finger beats a large one under it. In the workshop a
+   * part that can move beats one that can't. Something you touch that can move
+   * is what you get, unless only its edge was near.
+   */
   pick(p: P, touch: boolean): Hit {
-    const reach = touch ? 24 : 10
-    let best: Hit = null
-    let bestGap = reach
-    for (const id of REMOVABLE) {
-      if (!PARTS[id].grip) continue
-      const s = this.toScreen(this.rig.body(id).pos)
-      const gap = Math.hypot(s.x - p.x, s.y - p.y)
-      if (gap < bestGap) [best, bestGap] = [id, gap]
-    }
-    if (best) return best
+    const { mode, fitted } = useBike.getState()
+    const workshop = mode === 'workshop'
+    const reach = touch ? 24 : 14
     const direct = this.cast(p)
-    if (direct && PARTS[direct].travelsWith) return direct
-    for (const r of touch ? [10, 22] : [6]) {
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2
-        const hit = this.cast({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r })
-        if (hit && PARTS[hit].travelsWith) return hit
+    // Just missed something? Feel around for the nearest part, such as a fork leg.
+    let under = direct
+    let miss = 0
+    if (!direct || (workshop && !PARTS[direct].travelsWith)) {
+      search: for (const r of touch ? [6, 12, 18, 23] : [4, 8]) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2
+          const hit = this.cast({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r })
+          if (!hit || !PARTS[hit].travelsWith) continue
+          under = hit
+          miss = r
+          break search
+        }
       }
     }
-    return direct
+    // Reading about a part: what you touched is what you meant.
+    if (!workshop && direct) return direct
+
+    const free = (id: PartId) => workshop && whyBlocked(dragTarget(id, fitted), fitted) === null
+    const holding = under !== null && free(under)
+    // Touching a blocked part, you may well mean the small thing that blocks it.
+    const inTheWay = under && workshop ? whyBlocked(dragTarget(under, fitted), fitted)?.blockers ?? [] : []
+    let best = under
+    let bestScore = under && PARTS[under].travelsWith
+      ? miss + (workshop && !holding ? reach : 0)
+      : reach
+    for (const id of REMOVABLE) {
+      if (id === under) continue
+      const box = this.rig.bounds(id)
+      const s = this.toScreen(box.getCenter(new THREE.Vector3()))
+      // The middle dimension: a long thin axle is as hard to hit as a small ring.
+      const size = box.getSize(new THREE.Vector3()).toArray().sort((a, b) => a - b)[1] / this.perPx(s.depth)
+      if (size > 40) continue
+      const gap = Math.hypot(s.x - p.x, s.y - p.y)
+      if (gap > reach) continue
+      const score = gap + (workshop && !free(id) ? reach * 0.7 : 0) + (under && !inTheWay.includes(id) ? reach * 0.6 : 0)
+      if (score < bestScore) [best, bestScore] = [id, score]
+    }
+    return best
   }
 
   private cast(p: P): Hit {
