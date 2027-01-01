@@ -3,12 +3,12 @@ import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { BB, FRONT_AXLE, LIFT, REAR_AXLE, SEAT_UP } from '../geometry'
 import { PARTS, PART_IDS, type PartId } from '../parts'
-import { bubbling, leverFor, stage, type JobKind, type Side } from '../job'
+import { bubbling, isWinding, leverFor, stage, wound, type JobKind, type Side } from '../job'
 import { stripOrder } from '../rules'
 import { useBike } from '../store'
 import { CameraRig } from './camera'
 import { Gestures } from './gestures'
-import { liveChain, quickLinkAt } from './chain'
+import { liveChain, quickLinkAt, toolAt } from './chain'
 import { hoses, model, slackChain } from './models'
 import { BITE, LIT } from './motion'
 import { NEW_PADS, Repair, spotOnFloor } from './repair'
@@ -139,7 +139,12 @@ export const actions = {
       return corners(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(r, 0.02, r)))
     }
     cam.bottom = 60
-    if (at.kind === 'find') cam.watch(finalCorners(id('tube')), 0, 1.15, now)
+    const chained = (x: number, y: number, z: number, w: number, h: number) =>
+      corners(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, y + BB[1] + LIFT, z), new THREE.Vector3(w, h, 0.02)))
+    if (at.kind === 'measure' || at.kind === 'healthy') cam.watch(chained(toolAt.pos.x - 0.015, toolAt.pos.y, toolAt.pos.z, 0.17, 0.08), 0.12, 0.1, now)
+    // From the gears at the back to the pedals at the front.
+    else if (isWinding(at.kind) || at.kind === 'lube') cam.watch([...chained(-0.42, 0, 0.05, 0.09, 0.2), ...chained(0, 0, 0.08, 0.35, 0.35)], 0.14, 0.08, now)
+    else if (at.kind === 'find') cam.watch(finalCorners(id('tube')), 0, 1.15, now)
     else if (at.kind === 'thorn') cam.watch(near(id('tyre'), 0.24), 0, 1.3, now)
     else if (at.kind === 'fix') cam.watch(near(id('tube'), 0.2), 0, 1.1, now)
     else if (at.kind === 'pump' && !useBike.getState().fitted.has(id('wheel'))) {
@@ -284,7 +289,7 @@ const STAND = new THREE.Group()
 /** Where to stand to reach each brake: round the bike, and up. */
 const PADS_FROM: Record<Side, [number, number]> = { front: [Math.PI - 0.5, 0.35], rear: [Math.PI + 0.5, 0.35] }
 /** How long to stay after a step of a repair, to see it done, such as the patch going on. */
-const PAUSE: Record<string, number> = { 'thorn fix': 700, 'fix move': 1300, 'push pads': 900, 'compare pads': 1100, 'pads compare': 500, 'pads move': 1000, 'squeeze done': 900 }
+const PAUSE: Record<string, number> = { 'thorn fix': 700, 'fix move': 1300, 'push pads': 900, 'compare pads': 1100, 'pads compare': 500, 'pads move': 1000, 'squeeze done': 900, 'buff done': 1300, 'scrub wipe': 900, 'wipe lube': 900, 'oil buff': 900 }
 
 function Bike() {
   const { camera, gl, scene, size, invalidate, setDpr } = useThree()
@@ -304,7 +309,7 @@ function Bike() {
     calm.addEventListener('change', setCalm)
     cam = view
     wake = invalidate
-    const g = new Gestures(gl.domElement, rig, view, invalidate, actions.landed)
+    const g = new Gestures(gl.domElement, rig, view, invalidate, actions.landed, (on) => { repair.held = on })
     gestures = g
     const detach = g.attach()
     if (TEST) Object.assign(window, { __bike: { g, rig, cam: view, store: useBike, parts: PARTS, gl, setDpr } })
@@ -414,7 +419,9 @@ function Bike() {
     })
     const reading = mode === 'explore' && selected !== null
     const pushing = jobKind === 'push' ? job!.side! : null
+    const chaining = jobKind !== null && job?.kind === 'chain' && jobKind !== 'move' && jobKind !== 'done'
     const opacity = (id: PartId) => {
+      if (chaining) return LIT.gears.includes(id) ? 1 : 0.1
       if (pushing) return id === `${pushing}-pads` ? 1 : id === `${pushing}-caliper` ? 0.3 : 0
       // See through the caliper, to what is happening inside.
       if (show && LIT[show].includes(id)) return 1
@@ -433,7 +440,7 @@ function Bike() {
     hoseRefs.current.forEach((h, i) => {
       // In the brake demo, blue stands for the fluid being pushed along.
       const front = show === 'brake' && i === 0
-      if (h) paint(h, pushing ? (i === (pushing === 'front' ? 0 : 1) ? 1 : 0) : front ? 1 : show || reading ? 0.13 : 1, front ? '#2f7bff' : null)
+      if (h) paint(h, pushing ? (i === (pushing === 'front' ? 0 : 1) ? 1 : 0) : front ? 1 : show || reading || chaining ? 0.13 : 1, front ? '#2f7bff' : null)
     })
     invalidate()
     // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
@@ -482,11 +489,12 @@ function Bike() {
     // The freehub clicks whenever the wheel outruns the gears: 24 times a turn.
     const { angle, speed, squeeze: pulled } = rig.motion
     const clicks = Math.floor(((angle.wheel - angle.cassette) / (Math.PI * 2)) * 24)
-    if (rig.motion.active && clicks > turnedBy.current && speed.wheel > speed.cassette) play('tick')
+    if (rig.motion.active && clicks > turnedBy.current && (speed.wheel > speed.cassette || rig.motion.winding)) play('tick')
     turnedBy.current = clicks
     // Brake pads rubbing, or air getting out.
     const leaking = mending?.kind === 'puncture' && at?.kind === 'find' && useBike.getState().mode === 'workshop'
-    rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), leaking ? bubbling(mending) * 0.7 : 0))
+    rub(Math.max(Math.max(0, pulled - BITE) * 2 * Math.min(1, speed.front / 3), leaking ? bubbling(mending) * 0.7 : 0, { scrub: 0.6, wipe: 0.25, oil: 0 }[repair.rubbing ?? 'oil']))
+    LIVE.paint(repair.grime)
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
     const { show: showing } = useBike.getState()
     STAND.visible = at?.kind !== 'push' || useBike.getState().mode !== 'workshop'
@@ -537,6 +545,8 @@ function Bike() {
     // A part in your hand needs no pointing out.
     const circled = told.filter((id) => id !== rig.held).map((id) => rig.bounds(id).getCenter(new THREE.Vector3()))
     if (now.mode === 'workshop' && at?.kind === 'thorn' && mending?.kind === 'puncture' && mending.side) circled.push(repair.thornAt(mending.side, mending.hole, rig))
+    // Point out the pedal until it has been turned.
+    if (now.mode === 'workshop' && mending?.kind === 'chain' && at && isWinding(at.kind) && wound(mending, at.kind) === 0) circled.push(rig.bounds('right-pedal').getCenter(new THREE.Vector3()))
     RINGS.forEach((ring, i) => {
       const spot = circled[i]
       ring.visible = spot !== undefined
@@ -559,6 +569,7 @@ function Bike() {
       {PART_IDS.map((id) => <PartModel key={id} id={id} />)}
       <primitive object={repair.pump.group} />
       <primitive object={repair.lever.group} />
+      <primitive object={repair.tools.group} />
       <primitive object={repair.fresh.front} />
       <primitive object={repair.fresh.rear} />
       {HOSES.map(({ solids }, i) => (

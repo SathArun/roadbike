@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { WHEEL_R } from '../geometry'
-import { FULL, PUSHES, SQUEEZES, bubbling, leverFor, type Job, type Side, type Stage } from '../job'
+import { DRIVE, FULL, PUSHES, SQUEEZES, bubbling, laps, leverFor, type Chain, type Job, type Side, type Stage } from '../job'
 import { PARTS, type PartId } from '../parts'
+import { CHAIN_LENGTH, toolAt } from './chain'
 import { model } from './models'
 import { blade } from './motion'
 import type { Rig } from './rig'
@@ -85,7 +86,54 @@ function newPads(side: Side) {
   return group
 }
 
+/** What is held to the chain, drawn about the point where the chain runs through. +X is the way it runs. */
+function chainTools() {
+  const make = (...parts: THREE.Object3D[]) => {
+    const g = quiet(new THREE.Group().add(...parts))
+    g.visible = false
+    return g
+  }
+  // Hooks between two rollers at one end. The other end only drops in if the chain is worn.
+  const gauge = make(...meshes([
+    box('blue', [0.06, 0.0125, 0], [0.14, 0.011, 0.003]), box('blue', [0, 0.004, 0], [0.0045, 0.012, 0.003]),
+    box('blue', [0.12, 0.004, 0], [0.0045, 0.012, 0.003]),
+  ]))
+  const bristles: Solid[] = []
+  for (let i = 0; i < 9; i++) for (let j = 0; j < 3; j++) bristles.push(rod('dark', [-0.026 + i * 0.0065, -0.006 + j * 0.006, 0.026], [-0.026 + i * 0.0065, -0.008 + j * 0.008, -0.004], 0.0019, 0.0012, 6))
+  const brush = make(...meshes([
+    ...bristles, box('blue', [0, 0, 0.032], [0.064, 0.024, 0.012]), rod('blue', [0.02, -0.004, 0.034], [0.06, -0.1, 0.06], 0.0075, 0.0095),
+  ]))
+  // A cloth folded round the chain, with its corners hanging down.
+  const cloth = new THREE.MeshStandardMaterial({ color: '#f4f4f2', roughness: 0.95, side: THREE.DoubleSide, flatShading: true })
+  const fold = new THREE.SphereGeometry(1, 14, 10).scale(0.03, 0.019, 0.018)
+  const p = fold.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i)
+    p.setXYZ(i, x * (1 + 0.1 * Math.sin(y * 420)), y + 0.0022 * Math.sin(x * 330), p.getZ(i) * (1 + 0.14 * Math.sin(x * 260 + y * 300)))
+  }
+  fold.computeVertexNormals()
+  const tails = [-0.014, 0.01].map((x, i) => new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.062, 5, 1, true).scale(1, 1, 0.45).rotateZ(i ? 0.25 : -0.2).translate(x, -0.036, 0.004), cloth))
+  const rag = make(new THREE.Mesh(fold, cloth), ...tails)
+  const bottle = make(...meshes([
+    rod('red', [0, 0.024, 0.008], [0, 0.05, 0.022], 0.002, 0.0065), rod('white', [0, 0.05, 0.022], [0, 0.06, 0.0276], 0.0125),
+    rod('blue', [0, 0.06, 0.0276], [0, 0.128, 0.0657], 0.0175),
+  ]))
+  const drop = make(new THREE.Mesh(new THREE.SphereGeometry(0.0034, 12, 10), new THREE.MeshStandardMaterial({ color: '#2459e6', roughness: 0.2 })))
+  const group = new THREE.Group().add(gauge, brush, rag, bottle, drop)
+  group.rotation.z = toolAt.angle
+  return { group, gauge, brush, rag, bottle, drop }
+}
+
 export class Repair {
+  readonly tools = chainTools()
+  /** How many times round the chain has been, as shown. Null while no one is cleaning it. */
+  grime: number | null = null
+  /** Someone has hold of the pedals, so the chain keeps up with them. */
+  held = false
+  /** The chain is moving, and what is held to it. */
+  rubbing: 'scrub' | 'wipe' | 'oil' | null = null
+  private gone = 0
+  private hooked = 0
   readonly lever = makeLever()
   readonly fresh = { front: newPads('front'), rear: newPads('rear') }
   /** How far the pistons are out, in millimetres from where they normally sit. */
@@ -105,13 +153,15 @@ export class Repair {
 
   /** Called once for every picture. */
   update(any: Job | null, at: Stage | null, rig: Rig, dt: number, time: number) {
-    const job = any?.kind === 'puncture' ? any : null, pads = any?.kind === 'pads' ? any : null
+    const job = any?.kind === 'puncture' ? any : null, pads = any?.kind === 'pads' ? any : null, chain = any?.kind === 'chain' ? any : null
     this.busy = false
     // Opening a saved repair: start as it was left, without replaying it.
     if (this.first) {
       this.pulled = job?.thornOut ? 1 : 0
       this.bar = job?.bar ?? 0
       this.firm = pads?.firm ?? 0
+      this.gone = chain ? laps(chain) : 0
+      this.hooked = chain?.checked ? 1 : 0
     }
     const snap = rig.calm || this.first
     this.first = false
@@ -174,6 +224,8 @@ export class Repair {
     this.stroke = near(this.stroke, 0, 0.45)
     handle.position.y = 0.16 - Math.sin(Math.PI * this.stroke) * 0.15
 
+    this.clean(workshop ? chain : null, at, rig, near)
+
     // --- brake pads ---
     this.lever.group.visible = false
     for (const side of SIDES) {
@@ -221,6 +273,59 @@ export class Repair {
         rig.pieces.get(`${leverFor(side)}:blade`)?.matrix.copy(blade(reach * Math.sin(Math.PI * this.pull)))
       }
     }
+  }
+
+  /** Once round is the brush, then the rag, the oil, and the rag again. What is shown may run a little behind the job. */
+  private clean(chain: Chain | null, at: Stage | null, rig: Rig, near: (v: number, goal: number, secs: number) => number) {
+    const { group, gauge, brush, rag, bottle, drop } = this.tools
+    const goal = chain ? laps(chain) : 0
+    const ready = chain !== null && at !== null && at.kind !== 'move' && DRIVE.every((id) => rig.settled(id))
+    for (const o of group.children) o.visible = false
+    this.rubbing = null
+    // Starting again, or undone. Don't run the chain the other way.
+    if (!ready || goal < this.gone) this.gone = goal
+    const was = this.gone
+    if (ready) this.gone = this.held ? goal : near(this.gone, goal, 2.7)
+    const working = ready && !(at.kind === 'done' && this.gone === goal)
+    this.grime = ready && working ? this.gone : null
+    this.hooked = chain?.checked ? near(this.hooked, 1, 0.5) : 0
+    if (!working) {
+      if (rig.motion.winding) {
+        // Ease back to rest, unless a part of it is coming off.
+        if (at?.kind === 'move') rig.motion.halt()
+        else rig.motion.wind(null)
+        this.busy = true
+      }
+      return
+    }
+    const fresh = !rig.motion.winding
+    rig.motion.wind(this.gone * CHAIN_LENGTH)
+    // The bike is drawn just before this, so it needs one more picture to catch up.
+    if (this.gone !== was || fresh) this.busy = true
+    group.position.copy(rig.shown.get('chain')!.pos).add(toolAt.pos)
+    if (at.kind === 'measure' || at.kind === 'healthy') {
+      gauge.visible = true
+      gauge.position.set(-0.075, (1 - this.hooked) * 0.03, 0)
+      gauge.rotation.z = 0.075 * this.hooked
+      return
+    }
+    const moving = this.gone !== was
+    const on = Math.min(3, Math.floor(this.gone))
+    const stroke = this.gone * 190
+    if (on === 0) {
+      brush.visible = true
+      brush.position.x = Math.sin(stroke) * 0.005
+    } else if (on === 2) {
+      bottle.visible = true
+      // A drop on each link as it passes.
+      const fall = (this.gone * 36) % 1
+      drop.visible = this.gone > 2 && this.gone < 3
+      drop.position.set(0, 0.022 - fall * 0.016, 0.007 * (1 - fall))
+    } else {
+      rag.visible = true
+      rag.position.x = Math.sin(stroke) * 0.0015
+    }
+    if (moving) this.rubbing = on === 0 ? 'scrub' : on === 2 ? 'oil' : 'wipe'
   }
 
   /** The thorn, in the world. */

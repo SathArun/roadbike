@@ -31,6 +31,7 @@ await Promise.all([
   shot('braking', phone, {}, async (p) => { await p.click('#show-brake'); await p.fill('#squeeze', '40'); await p.evaluate(() => document.activeElement.blur()) }),
   shot('workshop', phone, { mode: 'workshop' }, (p) => p.click('#strip')),
   shot('puncture', phone, { mode: 'workshop', off: ['front-axle', 'front-wheel', 'front-tyre', 'front-tube'], job: { kind: 'puncture', side: 'front', hole: 215, search: 205, bar: 0 } }, async () => {}),
+  shot('chain', phone, { mode: 'workshop', job: { kind: 'chain', side: 'rear', checked: true, begun: true, scrubbed: 0.4, wiped: 0, oiled: 0, buffed: 0, oil: null } }, async () => {}),
   shot('pads', phone, { mode: 'workshop', off: ['front-axle', 'front-wheel'], job: { kind: 'pads', side: 'front', pushed: 2, firm: 0 } }, async () => {}),
 ])
 await browser.close()

@@ -41,6 +41,25 @@ async function toTube(page) {
 }
 
 const checks = {
+  async 'a half-clean chain opens as it was left, and Explore sets it back'() {
+    const page = await open({ job: { kind: 'chain', side: 'rear', checked: true, begun: true, scrubbed: 0.5, wiped: 0, oiled: 0, buffed: 0, oil: null } })
+    await still(page); await page.waitForTimeout(200)
+    const look = () => page.evaluate(() => { const { motion, objects } = window.__bike.rig; return [motion.winding, motion.active, Math.abs(objects.get('right-crank').quaternion.z) > 0.01] })
+    const before = await look()
+    await page.click('#explore'); await still(page); await page.waitForTimeout(200)
+    const away = await look()
+    await page.click('#workshop'); await still(page); await page.waitForTimeout(200)
+    const after = await look()
+    const good = before.join() === 'true,true,true' && away.join() === 'false,false,false' && after.join() === before.join()
+    if (!good) console.log({ before, away, after })
+    return good
+  },
+  async 'a part left off is put back before the chain is cleaned'() {
+    const page = await open({ off: ['chain'], job: { kind: 'chain', side: 'rear', checked: true, begun: true, scrubbed: 0.5, wiped: 0, oiled: 0, buffed: 0, oil: null } })
+    const idle = await page.evaluate(() => !window.__bike.rig.motion.active)
+    await page.click('#act'); await still(page); await page.waitForTimeout(200)
+    return idle && await page.locator('#pedal').isVisible() && page.evaluate(() => window.__bike.rig.motion.winding)
+  },
   async 'finishing by hand, one part at a time, is congratulated'() {
     const page = await open()
     for (const on of [false, true]) for (const id of ['saddle', 'right-pedal']) {

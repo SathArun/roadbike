@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { PARTS, REMOVABLE, type PartId } from '../parts'
 import { dragTarget, whyBlocked } from '../rules'
-import { PUSHES, SQUEEZES, leverFor, stage } from '../job'
+import { BB, LIFT } from '../geometry'
+import { PUSHES, SQUEEZES, isWinding, leverFor, stage, wind } from '../job'
 import { useBike } from '../store'
 import { THORN_R, aroundTube, spotOnFloor } from './repair'
+import { CHAIN_LENGTH, toolAt } from './chain'
+import { PULL_R } from './motion'
 import type { CameraRig } from './camera'
 import type { Rig } from './rig'
 
@@ -24,6 +27,8 @@ type Mode =
   | { is: 'pinch'; last: { mid: P; gap: number } }
   /** Feeling round a loose tube for the hole. */
   | { is: 'search'; id: number }
+  /** Turning the pedals. `wrong` adds up how far they went forwards. */
+  | { is: 'wind'; id: number; kind: string; angle: number; wrong: number }
   /** Pulling a fitted part along its path. */
   | { is: 'slide'; id: number; part: PartId; start: P; need: number; grab: P }
   /** Part follows the finger. */
@@ -55,6 +60,8 @@ export class Gestures {
     private wake: () => void,
     /** A part has just been dropped on the floor. */
     private dropped: (id: PartId) => void,
+    /** Someone has taken hold of the pedals, or let go. */
+    private holding: (on: boolean) => void,
   ) {}
 
   attach() {
@@ -90,6 +97,13 @@ export class Gestures {
     this.fingers.set(e.pointerId, p)
     try { this.el.setPointerCapture(e.pointerId) } catch { /* already gone */ }
     if (this.fingers.size === 1) {
+      const angle = this.onPedals(p, true)
+      if (angle !== null) {
+        this.mode = { is: 'wind', id: e.pointerId, kind: this.repairing()!.kind, angle, wrong: 0 }
+        this.holding(true)
+        this.wake()
+        return
+      }
       if (this.feel(p, true)) {
         this.mode = { is: 'search', id: e.pointerId }
         this.wake()
@@ -99,6 +113,7 @@ export class Gestures {
       this.mode = { is: 'pending', id: e.pointerId, start: p, hit: this.pick(p, touch), touch }
     } else if (this.fingers.size === 2) {
       this.putDown()
+      this.holding(false)
       this.mode = { is: 'pinch', last: this.spread() }
     }
     this.wake()
@@ -117,6 +132,7 @@ export class Gestures {
     } else if ('id' in m && m.id === e.pointerId) {
       if (m.is === 'pending' && Math.hypot(p.x - m.start.x, p.y - m.start.y) >= TAP) this.begin(m, p)
       else if (m.is === 'search') this.feel(p, false)
+      else if (m.is === 'wind') this.turnPedals(m, p)
       else if (m.is === 'orbit') {
         this.cam.rotate(p.x - m.last.x, p.y - m.last.y, Math.min(this.el.clientWidth, this.el.clientHeight))
         m.last = p
@@ -150,10 +166,12 @@ export class Gestures {
     this.putDown()
     this.fingers.clear()
     this.mode = { is: 'idle' }
+    this.holding(false)
     this.wake()
   }
 
   private afterLift() {
+    this.holding(false)
     if (this.fingers.size === 1) {
       const [id, last] = [...this.fingers][0]
       this.mode = { is: 'orbit', id, last }
@@ -189,6 +207,43 @@ export class Gestures {
     return true
   }
 
+  /** Which way a finger lies from the middle of the cranks, in radians. Null if it isn't on them. */
+  private onPedals(p: P, begin: boolean) {
+    if (!isWinding(this.repairing()?.kind)) return null
+    const ndc = new THREE.Vector2((p.x / this.el.clientWidth) * 2 - 1, 1 - (p.y / this.el.clientHeight) * 2)
+    this.ray.setFromCamera(ndc, this.cam.camera)
+    const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -0.07), new THREE.Vector3())
+    if (!at) return null
+    const x = at.x - BB[0], y = at.y - BB[1] - LIFT, r = Math.hypot(x, y)
+    // Too near the middle, a small move is a big turn.
+    if (begin && (r > 0.23 || r < 0.03)) return null
+    return r < 0.015 ? null : Math.atan2(y, x)
+  }
+
+  /** The chain goes round with the pedals, but only backwards. */
+  private turnPedals(m: Extract<Mode, { is: 'wind' }>, p: P) {
+    const r = this.repairing(), angle = this.onPedals(p, false)
+    if (r?.job.kind !== 'chain' || !isWinding(r.kind) || r.kind !== m.kind) {
+      // On to the next step. Lift the finger first, so there is time to read it.
+      this.holding(false)
+      this.mode = { is: 'spent' }
+      return
+    }
+    if (angle === null) return
+    const turn = Math.atan2(Math.sin(angle - m.angle), Math.cos(angle - m.angle))
+    m.angle = angle
+    if (turn > 0) {
+      if (useBike.getState().message) useBike.getState().hush()
+      useBike.getState().repair(wind(r.job, r.kind, (turn * PULL_R) / CHAIN_LENGTH))
+    } else {
+      m.wrong -= turn
+      if (m.wrong > 0.7) {
+        useBike.getState().say('Turn the pedals backwards.')
+        m.wrong = -Infinity
+      }
+    }
+  }
+
   /** A tap that does the current step of a repair, in place of its button. */
   private mend(p: P, hit: Hit) {
     const r = this.repairing()
@@ -201,6 +256,13 @@ export class Gestures {
       if (Math.hypot(s.x - p.x, s.y - p.y) > 48) return false
       repair({ thornOut: true })
       return true
+    }
+    if (job.kind === 'chain') {
+      // The checker is held just above the chain.
+      const s = this.toScreen(toolAt.pos.clone().add(new THREE.Vector3(BB[0], BB[1] + LIFT + 0.02, 0)))
+      if (kind === 'measure' && (hit === 'chain' || Math.hypot(s.x - p.x, s.y - p.y) < 90)) repair({ checked: true })
+      // The rest is faded, so a tap on it means nothing.
+      return kind !== 'move' && kind !== 'done'
     }
     if (kind === 'push') {
       // Everything else is hidden, so a tap on it means nothing.
@@ -217,8 +279,10 @@ export class Gestures {
   private begin(m: Extract<Mode, { is: 'pending' }>, p: P) {
     const { mode, fitted, select, say, hush } = useBike.getState()
     const part = m.hit && dragTarget(m.hit, fitted)
-    // While the pistons are shown, parts are hidden and could be dragged by accident.
-    if (mode === 'explore' || this.repairing()?.kind === 'push' || !part || PARTS[part].travelsWith === null) {
+    // While the pistons or the chain are shown, other parts are hidden and could be dragged by accident.
+    const fixing = this.repairing()
+    const still = fixing !== null && (fixing.kind === 'push' || (fixing.job.kind === 'chain' && fixing.kind !== 'move' && fixing.kind !== 'done'))
+    if (mode === 'explore' || still || !part || PARTS[part].travelsWith === null) {
       this.mode = { is: 'orbit', id: m.id, last: p }
       return
     }

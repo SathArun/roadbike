@@ -80,6 +80,9 @@ export class Motion {
   /** Swing of the derailleur's arm that keeps the chain tight. */
   cage = 0
   private controls = REST
+  /** Chain pulled through by hand with the pedals going backwards, in metres. Null unless a repair is doing it. */
+  private wound: number | null = null
+  get winding() { return this.wound !== null }
   private returning: { t: number; from: Record<Turner, number>; travel: number } | null = null
 
   set(next: Controls) {
@@ -89,23 +92,46 @@ export class Motion {
       this.active = true
       this.returning = null
       if (next.show === 'brake' && next.spins !== was.spins) this.speed.front = HAND_SPIN
-    } else if (this.active && !this.returning) {
-      const back = (a: number) => a - Math.round(a / TURN) * TURN
-      const { crank, cassette, wheel, front } = this.angle
-      this.returning = { t: 0, from: { crank: back(crank), cassette: back(cassette), wheel: back(wheel), front: back(front) }, travel: this.travel % 0.0254 }
-      this.speed.crank = this.speed.cassette = this.speed.wheel = this.speed.front = 0
-    }
+    } else if (this.active && !this.returning && !this.winding) this.rest()
+  }
+
+  /** Everything back to where it was. */
+  private rest() {
+    const back = (a: number) => a - Math.round(a / TURN) * TURN
+    const { crank, cassette, wheel, front } = this.angle
+    this.returning = { t: 0, from: { crank: back(crank), cassette: back(cassette), wheel: back(wheel), front: back(front) }, travel: this.travel % 0.0254 }
+    this.speed.crank = this.speed.cassette = this.speed.wheel = this.speed.front = 0
+  }
+
+  /** Turn the pedals backwards until this much chain has gone round, or let go with null. The wheel stays still. */
+  wind(metres: number | null) {
+    if (metres === this.wound || (metres !== null && this.controls.show)) return
+    this.wound = metres
+    if (metres === null) { if (!this.controls.show) this.rest(); return }
+    this.active = true
+    this.returning = null
+    for (const k of Object.keys(this.speed) as Turner[]) this.speed[k] = 0
+    this.angle.crank = -metres / ringR(1)
+    this.angle.cassette = -metres / cogR(COG)
+    this.angle.wheel = this.angle.front = 0
+    this.travel = -metres
+  }
+  /** Put everything back at once, because the chain is coming off. */
+  halt() {
+    if (!this.winding) return
+    this.wind(null)
+    if (this.returning) this.returning.t = 1
   }
 
   get busy() {
-    const c = this.controls
+    const c = this.winding ? REST : this.controls
     return this.active && (this.returning !== null || c.pedalling || Object.values(this.speed).some((s) => s > 0)
       || this.ring !== c.ring || this.cog !== c.cog || this.squeeze !== c.squeeze || this.gap !== (c.show === 'brake' ? 1 : 0))
   }
 
   tick(dt: number, calm: boolean) {
     if (!this.active) return
-    const c = this.returning ? REST : this.controls
+    const c = this.returning || this.winding ? REST : this.controls
     const step = (secs: number) => (calm ? Infinity : dt / secs)
     const gears = this.ring + this.cog * 10
     this.ring = near(this.ring, c.ring, step(0.5))
@@ -123,7 +149,7 @@ export class Motion {
         this.returning = null
         this.active = false
       }
-    } else {
+    } else if (!this.winding) {
       const { speed, angle } = this
       speed.crank = near(speed.crank, c.pedalling ? CADENCE : 0, dt * CADENCE * 2.5)
       speed.cassette = (speed.crank * ringR(this.ring)) / cogR(this.cog)
@@ -198,6 +224,8 @@ const Z = new THREE.Vector3(0, 0, 1)
 export const blade = (pull: number) =>
   new THREE.Matrix4().makeTranslation(0.058, 0.016, 0).multiply(new THREE.Matrix4().makeRotationZ(-0.34 * pull)).multiply(new THREE.Matrix4().makeTranslation(-0.058, -0.016, 0))
 
+/** Radius at which the chain pulls on the big ring. */
+export const PULL_R = ringR(1)
 /** How far one turn of the pedals takes the bike, in metres. */
 export const metresPerTurn = (ring: 0 | 1, cog: number, wheel: number) =>
   ((ring ? RINGS.big.teeth : RINGS.small.teeth) / COGS[cog]) * TURN * wheel

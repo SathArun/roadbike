@@ -108,6 +108,8 @@ export function listen() {
       } else if (s.job.kind === 'pads' && was.job.kind === 'pads') {
         if (s.job.pushed > was.job.pushed) play('floor')
         if ((s.job.chosen && !was.job.chosen) || s.job.firm > was.job.firm) play('on')
+      } else if (s.job.kind === 'chain' && was.job.kind === 'chain') {
+        if ((s.job.checked && !was.job.checked) || (s.job.oil && !was.job.oil)) play('on')
       }
       if (stage(s.job, s.fitted).kind === 'done' && stage(was.job, was.fitted).kind !== 'done') setTimeout(() => play('done'), 700)
     }
