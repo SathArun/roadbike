@@ -177,10 +177,28 @@ async function play(name, device) {
   await shot('b-gears')
   await page.click('#end-show'); await still()
 
+  const labels = async (count) => {
+    const found = await page.evaluate(() => {
+      const box = (o) => { const { left, right, top, bottom } = o.getBoundingClientRect(); return { left, right, top, bottom } }
+      return {
+        names: [...document.querySelectorAll('.labels span')].map(box), dots: [...document.querySelectorAll('.labels circle')].map(box),
+        buttons: [...document.querySelectorAll('.view button, .modes')].map(box), stage: box(document.querySelector('.stage')),
+      }
+    })
+    const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    assert.equal(found.names.length, count, `${name}: labels`)
+    found.names.forEach((a, i) => {
+      assert.ok(!found.names.slice(i + 1).some((b) => hit(a, b)) && !found.buttons.some((b) => hit(a, b)), `${name}: label ${i} is covered`)
+    })
+    for (const d of [...found.names, ...found.dots]) {
+      assert.ok(d.left >= found.stage.left && d.right <= found.stage.right && d.top >= found.stage.top && d.bottom <= found.stage.bottom, `${name}: label off the picture`)
+    }
+  }
   await page.click('#show-brake')
   await page.click('#spin'); await camera()
   await until('m.speed.front > 1')
   await inside(['front-pads'])
+  await labels(6)
   // A real finger on the slider, all the way to the right.
   const slider = await page.locator('#squeeze').boundingBox()
   const y = slider.y + slider.height / 2
@@ -191,6 +209,7 @@ async function play(name, device) {
   await shot('c-brake')
   await page.click('#look-all'); await camera()
   await inside(['left-lever', 'front-pads'])
+  await labels(4)
   await shot('d-brake-all')
   // Leaving for the workshop ends the demo and puts everything back.
   await page.click('#workshop'); await still()

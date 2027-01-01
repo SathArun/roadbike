@@ -97,7 +97,7 @@ export class CameraRig {
   /** Show these points from a set angle, as close as they allow. */
   watch(points: THREE.Vector3[], az: number, el: number, now = false) {
     this.untouched = false
-    const goal = { az, el, ...this.frame(points, az, el, 0.28) }
+    const goal = { az, el, ...this.frame(points, az, el, 0.2) }
     if (!now) return this.glide(goal)
     this.goal = null
     Object.assign(this, { az, el, dist: goal.dist })

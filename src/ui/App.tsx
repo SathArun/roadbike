@@ -8,6 +8,7 @@ import { useBike, type Mode } from '../store'
 import { Guide } from './Guide'
 import { Finder } from './Finder'
 import { SHOWS, ShowPanel } from './ShowPanel'
+import { Labels } from './Labels'
 import { ToolIcon } from './ToolIcon'
 
 function hasWebGL() {
@@ -178,6 +179,7 @@ export function App() {
   const mode = useBike((s) => s.mode)
   const select = useBike((s) => s.select)
   const guide = useBike((s) => s.guide)
+  const closeUp = useBike((s) => s.show === 'brake' && s.look === 'pads')
   const talking = useBike((s) => s.message !== null)
   useEffect(() => {
     const undo = (e: KeyboardEvent) => {
@@ -191,9 +193,10 @@ export function App() {
   }, [])
   const pick = (id: PartId) => { select(id); actions.find(id) }
   return (
-    <main className={mode}>
+    <main className={closeUp ? `${mode} close-up` : mode}>
       <div className="stage" role="img" aria-label="3D road bike on a stand. Use Find a part to reach every part without dragging.">
         {webgl ? <Guard><Scene /></Guard> : <NoScene />}
+        <Labels />
       </div>
       <header>
         <h1>Road bike workshop</h1>

@@ -23,6 +23,8 @@ header {
   padding: calc(10px + env(safe-area-inset-top, 0px)) calc(var(--gap) + env(safe-area-inset-right, 0px)) 0 calc(var(--gap) + env(safe-area-inset-left, 0px));
 }
 h1 { margin: 0; font-size: 20px; line-height: 1.05; font-weight: 800; font-stretch: 112% }
+/* The brake hose runs up through the title here. */
+.close-up h1 { opacity: 0 }
 .modes { pointer-events: auto; flex: none; display: flex; background: #fff; border-radius: 8px }
 .modes button { padding: 0 12px }
 .modes [aria-pressed=true] { background: var(--ink); color: #fff }
@@ -78,6 +80,14 @@ h3 { margin: 12px 0 0; font-size: 15px; line-height: 1.3; font-weight: 700 }
 .read { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px }
 .read > h2 { margin: 6px 0 }
 .read p { margin: 2px 0 0; max-width: 62ch }
+.labels { position: absolute; inset: 0; pointer-events: none }
+.labels svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.labels line { stroke: var(--ink); stroke-width: 2 }
+.labels circle { fill: var(--ink); stroke: #fff; stroke-width: 1.5 }
+.labels span {
+  position: absolute; top: 0; left: 0; height: 26px; line-height: 26px; padding: 0 8px; border-radius: 6px;
+  background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap;
+}
 .shows { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px }
 .shows button { background: var(--yellow) }
 .read > #see { margin-top: 10px }
@@ -177,4 +187,5 @@ button.main { background: var(--blue); color: #fff }
   .controls button { padding: 0 9px; font-size: 15px }
   .controls b, .squeeze label { font-size: 15px }
   .show .big { font-size: 16px }
+  .labels span { font-size: 13px; padding: 0 6px }
 }

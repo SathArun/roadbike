@@ -137,6 +137,9 @@ export class Motion {
     if (gears !== this.ring + this.cog * 10) this.cage = this.tighten()
   }
 
+  /** How far each front pad is from its resting place. Out to a gap you can see, then in to touch the disc. */
+  get pad() { return this.gap * mix(0.0042, -0.0006, Math.min(1, this.squeeze / BITE)) }
+
   path() { return chainPath(ringR(this.ring), mix(RINGS.small.z, RINGS.big.z, this.ring), cogR(this.cog), this.cog, this.cage) }
 
   /** The chain can't stretch, so the arm swings until the chain is its usual length. */
@@ -176,8 +179,7 @@ export class Motion {
     const lean = across / (-0.032 - JOCKEY.guide[1])
     const arm = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, -lean, 1, -0.032 * lean, 0, 0, 0, 1)
     const roll = this.travel / JOCKEY.r
-    // Out to a gap you can see, then in until they touch the disc.
-    const pad = this.gap * mix(0.0016, -0.0006, Math.min(1, this.squeeze / BITE))
+    const { pad } = this
     return {
       'rear-derailleur:arm': arm,
       'rear-derailleur:cage': cage,

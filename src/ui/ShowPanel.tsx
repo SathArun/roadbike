@@ -93,12 +93,12 @@ function Brake() {
         {squeeze === 0 ? (
           <>
             <p className="big">The pads sit just clear of the disc.</p>
-            <p>The wheel turns freely between them. The gap is drawn wider than it really is, so you can see it.</p>
+            <p>The wheel turns freely between them. The gap is drawn much wider than it really is, so you can see it.</p>
           </>
         ) : squeeze < BITE ? (
           <>
             <p className="big">The lever pushes fluid down the hose.</p>
-            <p>The hose glows blue to show it. The fluid moves two pistons in the caliper, and they push the pads in.</p>
+            <p>The hose glows blue to show it. The fluid fills the space behind two pistons, and they push the pads in.</p>
           </>
         ) : (
           <>

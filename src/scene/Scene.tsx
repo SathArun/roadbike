@@ -10,6 +10,7 @@ import { Gestures } from './gestures'
 import { liveChain } from './chain'
 import { hoses, model, slackChain } from './models'
 import { LIT } from './motion'
+import { placeLabels } from './labels'
 import { Rig } from './rig'
 import { COLOURS, type Solid } from './shapes'
 
@@ -88,12 +89,12 @@ export const actions = {
   watch(now = false) {
     const { show, look } = useBike.getState()
     if (!cam || !show) return
-    cam.bottom = show === 'brake' && look === 'pads' ? 26 : 60
+    cam.bottom = show === 'brake' && look === 'pads' ? 40 : 60
     const around = (x: number, y: number, z: number, r: number, deep = 0.02) =>
       corners(new THREE.Box3(new THREE.Vector3(x - r, y + LIFT - r, z - deep), new THREE.Vector3(x + r, y + LIFT + r, z + deep)))
     if (show === 'drive') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1], 0, 0.336), ...around(BB[0], BB[1], 0.08, 0.19, 0.06)], 0.3, 0.12, now)
     else if (show === 'gears') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1] - 0.06, 0.05, 0.115), ...around(BB[0], BB[1], 0.05, 0.11)], -0.62, 0.3, now)
-    else if (look === 'pads') cam.watch(around(FRONT_AXLE[0] - 0.056, FRONT_AXLE[1] + 0.05, -0.043, 0.036), -1.66, 0.62, now)
+    else if (look === 'pads') cam.watch(around(FRONT_AXLE[0] - 0.056, FRONT_AXLE[1] + 0.05, -0.043, 0.027), -1.64, 0.72, now)
     else if (look === 'lever') cam.watch(finalCorners('left-lever'), Math.PI + 0.35, 0.1, now)
     else cam.watch([...finalCorners('left-lever'), ...finalCorners('front-rotor')], Math.PI + 0.35, 0.15, now)
     wake()
@@ -146,6 +147,7 @@ function PartModel({ id }: { id: PartId }) {
           <Solids of={solids.filter((s) => s.piece === name)} />
         </group>
       ))}
+      {id === 'front-caliper' && FLUID.map(({ side, mesh }) => <primitive key={side} object={mesh} />)}
       {/* Invisible disc, so a finger between the spokes still takes hold of the wheel. */}
       {(id === 'front-wheel' || id === 'rear-wheel') && (
         <mesh visible={false} rotation-x={Math.PI / 2}><cylinderGeometry args={[0.31, 0.31, 0.016, 32]} /></mesh>
@@ -155,6 +157,14 @@ function PartModel({ id }: { id: PartId }) {
 }
 
 const LIVE = liveChain()
+
+/** Brake fluid behind each front piston. It fills the space the piston leaves. */
+const FLUID = [-1, 1].map((side) => {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0098, 0.0098, 1, 24).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2f7bff' }))
+  mesh.visible = false
+  mesh.raycast = () => {}
+  return { side, mesh }
+})
 
 /** Hangs slack while the rear wheel is out. In the demos, `LIVE` takes its place. */
 function Chain() {
@@ -249,6 +259,7 @@ function Bike() {
       if (m.transparent !== fade) m.needsUpdate = true
       m.transparent = fade
       m.opacity = opacity
+      m.visible = opacity > 0
       m.depthWrite = !fade
       m.emissive.set(glow ?? '#000000')
       m.emissiveIntensity = blockers?.includes(object.userData.part) ? 0.9 : 0.55
@@ -257,13 +268,18 @@ function Bike() {
     const reading = mode === 'explore' && selected !== null
     const opacity = (id: PartId) => {
       // See through the caliper, to what is happening inside.
-      if (show) return LIT[show].includes(id) ? 1 : show === 'brake' && id === 'front-caliper' ? 0.3 : 0.1
+      if (show && LIT[show].includes(id)) return 1
+      if (show === 'brake' && id === 'front-caliper') return look === 'pads' ? 0.22 : 0.3
+      // Close up, anything else would only be in the way.
+      if (show) return show === 'brake' && look === 'pads' ? 0 : 0.1
       return reading && id !== selected ? 0.13 : 1
     }
     for (const [id, object] of rig.objects) {
       const glow = mode === 'explore' ? null : blockers?.includes(id) ? '#ff2a2a' : id === selected ? '#2f7bff' : null
       paint(object, opacity(id), glow)
     }
+    // The pistons stay solid inside the see-through caliper.
+    if (show === 'brake') for (const side of ['left', 'right']) paint(rig.pieces.get(`front-caliper:${side}`)!, 1, null)
     hoseRefs.current.forEach((h, i) => {
       // In the brake demo, blue stands for the fluid being pushed along.
       const front = show === 'brake' && i === 0
@@ -271,7 +287,7 @@ function Bike() {
     })
     invalidate()
     // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
-  }, [selected, blockers, mode, fitted, show, invalidate])
+  }, [selected, blockers, mode, fitted, show, look, invalidate])
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 1 / 20)
@@ -284,7 +300,15 @@ function Bike() {
     if (still) still.visible = !rig.motion.active
     LIVE.group.visible = rig.motion.active
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
-    if (useBike.getState().show === 'brake') {
+    const { show: showing, look: looking } = useBike.getState()
+    for (const { side, mesh } of FLUID) {
+      const from = 0.0134 + rig.motion.pad, to = 0.0195
+      mesh.visible = showing === 'brake'
+      mesh.scale.z = to - from
+      mesh.position.z = side * (from + to) / 2
+    }
+    placeLabels(showing === 'brake' ? looking : null, rig, (p) => g.toScreen(p), size.width, size.height)
+    if (showing === 'brake') {
       hoseRefs.current[0]?.traverse((o) => {
         const m = (o as THREE.Mesh).material
         if (m instanceof THREE.MeshStandardMaterial) m.emissiveIntensity = rig.motion.squeeze * 1.6

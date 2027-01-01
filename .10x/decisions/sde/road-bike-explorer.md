@@ -58,3 +58,7 @@ card. See ADR-002.
 - Tapping a part during a demo does nothing, so a demo can't be closed by accident.
 - The biggest ring with the biggest cog is about 1 mm beyond what the arm can take up.
 - Tyres gained a white label, which also makes turns of the wheel countable.
+
+**Brake close-up, after feedback that it wasn't clear:** everything but the brake is
+hidden, parts are named with labels, fluid is shown behind the pistons, and the gap is
+drawn about eight times its real size.
