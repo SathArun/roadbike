@@ -2,7 +2,7 @@ import { Component, memo, useEffect, useRef, useState, type ReactNode } from 're
 import { card } from '../cards'
 import { GROUPS, PARTS, REMOVABLE, type PartId } from '../parts'
 import { whyBlocked } from '../rules'
-import { showFor, type Show } from '../scene/motion'
+import { cutOf, insideOf, isCut, showFor, type Show } from '../scene/motion'
 import { Scene, actions } from '../scene/Scene'
 import { useBike, type Mode } from '../store'
 import { Guide } from './Guide'
@@ -88,7 +88,11 @@ function ExplorePanel() {
           <p>{TURN_ZOOM} Slide “Spread apart” to see how everything fits together.</p>
           <h3>See it working</h3>
           <div className="shows">
-            {(Object.keys(SHOWS) as Show[]).map((s) => <button key={s} id={`show-${s}`} onClick={() => startShow(s)}>{SHOWS[s].short}</button>)}
+            {(Object.keys(SHOWS) as Show[]).filter((s) => !isCut(s)).map((s) => <button key={s} id={`show-${s}`} onClick={() => startShow(s)}>{SHOWS[s].short}</button>)}
+          </div>
+          <h3>See inside</h3>
+          <div className="shows">
+            {(Object.keys(SHOWS) as Show[]).filter(isCut).map((s) => <button key={s} id={`show-${s}`} onClick={() => startShow(s)}>{SHOWS[s].short}</button>)}
           </div>
           <p>When you’re ready to take it to pieces, switch to Workshop.</p>
         </div>
@@ -97,7 +101,7 @@ function ExplorePanel() {
   }
   const part = PARTS[selected]
   const c = card(part.card)
-  const working = showFor(selected)
+  const working = showFor(selected), inside = insideOf(selected)
   const repair = jobFor(selected)
   return (
     <>
@@ -110,6 +114,7 @@ function ExplorePanel() {
         </div>
         <p className="what">{c.what}</p>
         {working && <button id="see" className="main" onClick={() => startShow(working)}>See it working</button>}
+        {inside && <button id="inside" className="main" onClick={() => startShow(cutOf(inside), inside)}>See inside</button>}
         <h3>What it does</h3><p>{c.does}</p>
         <h3>How it works</h3><p>{c.works}</p>
         <h3>Signs of wear</h3><p>{c.wear}</p>
@@ -208,7 +213,7 @@ export function App() {
   const mode = useBike((s) => s.mode)
   const select = useBike((s) => s.select)
   const guide = useBike((s) => s.guide)
-  const closeUp = useBike((s) => s.show === 'brake' && s.look === 'pads')
+  const closeUp = useBike((s) => (s.show === 'brake' && s.look === 'pads') || isCut(s.show))
   const talking = useBike((s) => s.message !== null)
   useEffect(() => {
     const undo = (e: KeyboardEvent) => {

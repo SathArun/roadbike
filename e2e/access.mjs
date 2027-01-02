@@ -73,9 +73,10 @@ async function audit(name, options) {
   await page.getByRole('button', { name: 'Chain', exact: true }).click()
   await check('card')
   await page.click('#done')
-  for (const show of ['drive', 'gears', 'brake']) {
+  for (const show of ['drive', 'gears', 'brake', 'headset', 'bracket', 'hub']) {
     await page.click(`#show-${show}`)
     await check(show)
+    if (show === 'hub') { await page.click('#look-hub-catches'); await check('hub: catches') }
     await page.click('#end-show')
   }
   await page.click('#workshop')
@@ -128,7 +129,7 @@ async function audit(name, options) {
   for (let i = 0; i < 6; i++) await page.click('#pedal')
   await check('chain: done')
   assert.deepEqual(problems, [])
-  return 'no problems on 25 screens'
+  return 'no problems on 29 screens'
 }
 
 /** Read about a part, take one off, put it back, and run a demo, without a pointer. */
@@ -180,6 +181,15 @@ async function keyboard() {
   await page.keyboard.press('Escape')
   assert.equal(await state(page, 'show'), null, 'Escape ends the demo')
   await page.waitForFunction(() => document.activeElement !== document.body)
+
+  await press('show-hub')
+  await page.waitForFunction(() => document.activeElement.textContent === 'Inside the back hub')
+  await to('open')
+  await page.keyboard.press('Home')
+  assert.equal(await state(page, 'open'), 0)
+  await press('look-hub-catches'); await press('pedal')
+  assert.equal(await state(page, 'peek'), 'hub-catches')
+  await press('end-show')
 
   // And a whole puncture repair.
   await press('workshop')

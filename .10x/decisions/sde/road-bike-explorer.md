@@ -110,3 +110,15 @@ drawing the canvas component again resets the picture quality.
 - Each link's colour comes from how far the chain has run past the tool, so nothing extra is saved.
 - One drag can't run on into the next step, so there is time to read it.
 - Simplified: the gears are not shown dirty, and oil is drawn blue so that it can be seen.
+
+# Section view
+- Three cutaways in Explore: steering, cranks, back hub. Also reached from the cards of the
+  parts concerned ("See inside"). They are demos like the others, so everything that ends
+  a demo ends them.
+- The real parts are drawn solid, so the cutaways are models of their own (`section.ts`),
+  made when first opened. Each is a set of ring profiles swept round a line. A cut leaves part
+  of the sweep undrawn and puts flat faces on the ends, so no clipping planes are needed.
+- The cut stays facing you while parts turn, so stripes and one blue ball show the turning.
+- The catches are seen from the end and run at 0.3 speed: a real hub clicks too fast to follow.
+- Simplified: round balls in plain grooves for every bearing, no ball cages, no springs on
+  the catches, and the threads, crank arms and brake disc mount are left out.

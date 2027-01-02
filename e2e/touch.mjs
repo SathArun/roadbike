@@ -211,6 +211,30 @@ async function play(name, device) {
   await inside(['left-lever', 'front-pads'])
   await labels(4)
   await shot('d-brake-all')
+  await page.click('#end-show'); await still()
+
+  // --- See inside ---
+  for (const [cut, views] of Object.entries({
+    headset: { 'headset-top': 6, 'headset-bottom': 4, 'headset-both': 5 }, bracket: { 'bracket-both': 4, 'bracket-close': 5 }, hub: { 'hub-both': 6, 'hub-catches': 4 },
+  })) {
+    await page.click(`#show-${cut}`)
+    await until('m.open === 1')
+    for (const [view, count] of Object.entries(views)) { await page.click(`#look-${view}`); await camera(); await labels(count); await shot(`e-${view}`) }
+    if (cut !== 'hub') { await page.click('#end-show'); await still() }
+  }
+  // A finger on the picture turns it, and the slider closes the cut.
+  const unturned = await view(), hub = await at('rear-wheel')
+  await drag(hub, off(hub, -50, 0), { hold: true }); await send('touchEnd', [])
+  assert.ok((await view()).az !== unturned.az, `${name}: a cutaway should turn`)
+  await page.click('#look-hub-both')
+  await page.fill('#open', '0')
+  await until('m.open === 0')
+  await page.click('#end-show'); await still()
+  // Straight there from a part.
+  await page.click('#find')
+  await page.getByRole('button', { name: 'Freehub', exact: true }).click()
+  await page.click('#inside')
+  assert.equal(await page.evaluate(() => window.__bike.store.getState().peek), 'hub-catches')
   // Leaving for the workshop ends the demo and puts everything back.
   await page.click('#workshop'); await still()
   assert.equal((await motion()).active, false)

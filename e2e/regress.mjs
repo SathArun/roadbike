@@ -85,6 +85,23 @@ const checks = {
     await page.click('#guide')
     return (await state(page, 'show')) === null
   },
+  async 'a cutaway opened in the workshop’s place leaves no part hidden or turned'() {
+    const page = await open({ mode: 'explore' })
+    await page.click('#show-headset')
+    await page.click('#pedal')
+    await page.waitForFunction(() => Math.abs(window.__bike.rig.motion.steer) > 0.3)
+    await page.click('#workshop')
+    await still(page)
+    return page.evaluate(() => {
+      const { rig } = window.__bike
+      const q = rig.shown.get('fork').quat
+      return !rig.motion.active && Math.abs(q.w) > 0.9999 && ['upper-bearing', 'top-cap', 'bottom-bracket'].every((id) => {
+        let seen = 1
+        rig.objects.get(id).traverse((o) => { if (o.material) seen = Math.min(seen, o.visible ? o.material.opacity : 0) })
+        return seen === 1
+      })
+    })
+  },
   async 'the guide can’t end a repair'() {
     const page = await open()
     await page.click('#job')
