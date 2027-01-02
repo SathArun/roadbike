@@ -7,14 +7,15 @@ phone or a computer.
 
 - **Explore:** tap a part to read what it does, how it works, signs of wear, how it
   comes off and with which tool. A slider spreads the bike apart. Three demos let you
-  pedal, change gear and brake to see how it works.
+  pedal, change gear and brake to see how it works, and three cutaways show the
+  bearings inside the steering, the cranks and the back hub.
 - **Workshop:** pull parts off by touch, in a realistic order, and put them back. With
   hints and undo, and progress is saved in the browser.
 - **Repairs:** fix a puncture, change the brake pads or clean the chain, step by step, on the same bike.
 
-| See how it works | Take it apart | Fix a puncture | Change brake pads | Clean the chain |
-|---|---|---|---|---|
-| ![Close-up of the brake pads closing on the disc, with labels](docs/braking.png) | ![Every part laid out on the floor around the frame](docs/workshop.png) | ![Bubbles from an inner tube showing where the hole is](docs/puncture.png) | ![A tyre lever pushing the brake pistons back, with labels](docs/pads.png) | ![A brush turning a black chain clean as the pedals go backwards](docs/chain.png) |
+| See how it works | Look inside | Take it apart | Fix a puncture | Change brake pads | Clean the chain |
+|---|---|---|---|---|---|
+| ![Close-up of the brake pads closing on the disc, with labels](docs/braking.png) | ![The catches and teeth inside the back hub, with labels](docs/inside.png) | ![Every part laid out on the floor around the frame](docs/workshop.png) | ![Bubbles from an inner tube showing where the hole is](docs/puncture.png) | ![A tyre lever pushing the brake pistons back, with labels](docs/pads.png) | ![A brush turning a black chain clean as the pedals go backwards](docs/chain.png) |
 
 Changes to `main` are tested and put on <https://satharun.github.io/roadbike/> by
 `.github/workflows/pages.yml`.
@@ -47,4 +48,5 @@ npm run build    # one self-contained file: dist/index.html
 | `src/scene/gestures.ts` | All touch and mouse handling |
 | `src/scene/rig.ts` | Where each part is, and its animation |
 | `src/scene/motion.ts` | How moving parts drive each other in the demos |
+| `src/scene/section.ts` | The cutaways |
 | `src/scene/models.ts` | Part shapes |

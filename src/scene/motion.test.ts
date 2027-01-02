@@ -7,7 +7,7 @@ import { model } from './models'
 import { Motion, metresPerTurn, type Controls } from './motion'
 import { Rig } from './rig'
 
-const at = (c: Partial<Controls>): Controls => ({ show: 'gears', pedalling: true, ring: 1, cog: 5, squeeze: 0, spins: 0, ...c })
+const at = (c: Partial<Controls>): Controls => ({ show: 'gears', pedalling: true, ring: 1, cog: 5, squeeze: 0, spins: 0, open: 0, ...c })
 const run = (m: Motion, secs: number, calm = false) => { for (let i = 0; i < secs * 60; i++) m.tick(1 / 60, calm) }
 
 describe('working parts', () => {

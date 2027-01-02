@@ -1,11 +1,14 @@
 import { COGS, RINGS, WHEEL_R } from '../geometry'
-import { BITE, metresPerTurn, type Show } from '../scene/motion'
+import { BITE, VIEWS, isCut, metresPerTurn, type Cut, type CutView, type Show } from '../scene/motion'
 import { useBike, type Look } from '../store'
 
 export const SHOWS: Record<Show, { short: string; title: string }> = {
   drive: { short: 'Pedalling', title: 'How pedalling works' },
   gears: { short: 'Changing gear', title: 'How gears work' },
   brake: { short: 'Braking', title: 'How braking works' },
+  headset: { short: 'Steering', title: 'Inside the steering' },
+  bracket: { short: 'Crank bearings', title: 'Inside the cranks' },
+  hub: { short: 'Back hub', title: 'Inside the back hub' },
 }
 
 function PedalButton({ stop }: { stop: string }) {
@@ -112,6 +115,79 @@ function Brake() {
   )
 }
 
+const SPIN: Record<Cut, [string, string]> = { headset: ['Steer', 'Stop'], bracket: ['Pedal', 'Stop'], hub: ['Pedal', 'Stop pedalling'] }
+
+/** What to say about each view of a cutaway: the main point, then the rest. */
+function insideWords(view: CutView, pedalling: boolean): string[] {
+  switch (view) {
+    case 'headset-top': return [
+      'Steel balls let the fork turn inside the frame.',
+      'They roll between two grooved rings, so nothing rubs and steering feels light. Follow the blue ball: it goes round about half as far as the fork.',
+      'The top cap’s bolt pulls up on a plug wedged in the fork’s tube. That squeezes the bearings just enough to stop them knocking.',
+    ]
+    case 'headset-bottom': return [
+      'The bottom bearing takes the hardest knocks.',
+      'Every bump comes up through the fork into these balls, and braking pushes them back. The wheel sprays water up here too, so this one usually wears out first.',
+    ]
+    case 'headset-both': return [
+      'Two bearings hold the fork straight.',
+      'The fork’s tube runs right through the frame, with a bearing at each end. Keeping them far apart stops the fork rocking back and forth.',
+    ]
+    case 'bracket-both': return [
+      'The cranks’ axle rolls on two bearings.',
+      'There is one at each side of the frame, as wide apart as they will go, because your feet push down outside them. The frame itself never touches the axle.',
+      'On this bike the bearings sit just outside the frame. On others they are pressed inside it.',
+    ]
+    case 'bracket-close': return [
+      'The balls roll in a groove.',
+      'The inner ring turns with the axle. The outer ring stays still in a cup screwed into the frame. Follow the blue ball: it goes round about half as fast as the axle.',
+      'The thin red seal keeps out water and grit. Once they get in, the bearing feels rough and you replace it.',
+    ]
+    case 'hub-both': return [
+      pedalling ? 'The gears drive the wheel round a still axle.' : 'The wheel can roll on while the gears stop.',
+      'The red axle is bolted to the frame and never turns. The wheel has its own pair of bearings. So does the drum that carries the gears (the freehub), which is why the two can turn at different speeds.',
+      'The catches that join them are between the two. Choose “Catches” to see them.',
+    ]
+    case 'hub-catches': return pedalling ? [
+      'Pedalling: the catches push the wheel.',
+      'Small springs hold the blue catches out. Each one presses on the steep side of a tooth, so the drum and the wheel turn as one.',
+      'This is in slow motion. Now stop pedalling.',
+    ] : [
+      'Coasting: the teeth slide over the catches.',
+      'The wheel runs on, and the sloping side of each tooth pushes the catches in. They spring back with a click. That’s the sound you hear when you coast, here in slow motion.',
+    ]
+  }
+}
+
+function Inside({ cut }: { cut: Cut }) {
+  const { open, peek, pedalling, operate } = useBike()
+  const [go, stop] = SPIN[cut]
+  const [big, ...rest] = insideWords(peek, pedalling)
+  return (
+    <>
+      <div className="controls">
+        {/* The catches are seen from the end, with nothing left to cut. */}
+        {peek !== 'hub-catches' && (
+          <div className="squeeze">
+            <label htmlFor="open">Cut it open</label>
+            <input id="open" type="range" min="0" max="100" value={Math.round(open * 100)} onChange={(e) => operate({ open: Number(e.target.value) / 100 })} />
+          </div>
+        )}
+        <button id="pedal" className="main" onClick={() => operate({ pedalling: !pedalling })}>{pedalling ? stop : go}</button>
+        <div role="group" aria-label="Look at">
+          {Object.entries(VIEWS[cut]).map(([view, name]) => (
+            <button key={view} id={`look-${view}`} aria-pressed={peek === view} onClick={() => operate({ peek: view as CutView })}>{name}</button>
+          ))}
+        </div>
+      </div>
+      <div className="read" role="status" tabIndex={0}>
+        <p className="big">{big}</p>
+        {rest.map((text) => <p key={text}>{text}</p>)}
+      </div>
+    </>
+  )
+}
+
 /** Demos to play with, in place of a part's card. */
 export function ShowPanel({ show }: { show: Show }) {
   const endShow = useBike((s) => s.endShow)
@@ -121,7 +197,7 @@ export function ShowPanel({ show }: { show: Show }) {
         <h2>{SHOWS[show].title}</h2>
         <button id="end-show" onClick={endShow}>Done</button>
       </div>
-      {show === 'drive' ? <Drive /> : show === 'gears' ? <Gears /> : <Brake />}
+      {isCut(show) ? <Inside cut={show} /> : show === 'drive' ? <Drive /> : show === 'gears' ? <Gears /> : <Brake />}
     </div>
   )
 }

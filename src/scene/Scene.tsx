@@ -10,13 +10,14 @@ import { CameraRig } from './camera'
 import { Gestures } from './gestures'
 import { liveChain, quickLinkAt, toolAt } from './chain'
 import { hoses, model, slackChain } from './models'
-import { BITE, LIT } from './motion'
+import { BITE, LIT, REPLACED, isCut, type CutView } from './motion'
 import { NEW_PADS, Repair, spotOnFloor } from './repair'
 import { Quality, levelsFor } from './quality'
 import { play, rub } from '../sound'
 import { placeLabels } from './labels'
 import { labelSet } from '../ui/Labels'
 import { Rig } from './rig'
+import { Sections, TEETH, onCut } from './section'
 import { COLOURS, type Solid } from './shapes'
 
 /** One rig for the page. Buttons in the panel move parts through it too. */
@@ -169,11 +170,19 @@ export const actions = {
   },
   /** Point the camera at what the demo is about. */
   watch(now = false) {
-    const { show, look } = useBike.getState()
+    const { show, look, peek } = useBike.getState()
     if (!cam || !show) return
     cam.bottom = show === 'brake' && look === 'pads' ? 40 : 60
     const around = (x: number, y: number, z: number, r: number, deep = 0.02) =>
       corners(new THREE.Box3(new THREE.Vector3(x - r, y + LIFT - r, z - deep), new THREE.Vector3(x + r, y + LIFT + r, z + deep)))
+    if (isCut(show)) {
+      // `a` to `b` along the line of the bearings, and how far out to look.
+      const { a, b, r, az, el } = PEEKS[peek]
+      cam.bottom = 64
+      const rims = [a, b].flatMap((k) => [0, 1, 2, 3].map((quarter) => new THREE.Vector3(...onCut(show, r, k, quarter, 1))))
+      cam.watch(rims.map((p) => p.setY(p.y + LIFT)), az, el, now)
+      return wake()
+    }
     if (show === 'drive') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1], 0, 0.336), ...around(BB[0], BB[1], 0.08, 0.19, 0.06)], 0.3, 0.12, now)
     else if (show === 'gears') cam.watch([...around(REAR_AXLE[0], REAR_AXLE[1] - 0.06, 0.05, 0.115), ...around(BB[0], BB[1], 0.05, 0.11)], -0.62, 0.3, now)
     else if (look === 'pads') cam.watch(around(FRONT_AXLE[0] - 0.056, FRONT_AXLE[1] + 0.05, -0.043, 0.027), -1.64, 0.72, now)
@@ -284,6 +293,14 @@ function Chain() {
 }
 
 const HOSES = hoses()
+const sections = new Sections()
+/** What to fit in the picture for each view of a cutaway. */
+const PEEKS: Record<CutView, { a: number; b: number; r: number; az: number; el: number }> = {
+  'headset-top': { a: 0.122, b: 0.204, r: 0.03, az: 0.3, el: 0.3 }, 'headset-bottom': { a: -0.02, b: 0.03, r: 0.03, az: 0.3, el: 0.25 },
+  'headset-both': { a: -0.02, b: 0.204, r: 0.03, az: 0.3, el: 0.2 },
+  'bracket-both': { a: -0.085, b: 0.112, r: 0.03, az: -1.35, el: 0.35 }, 'bracket-close': { a: 0.022, b: 0.062, r: 0.028, az: -1.2, el: 0.35 },
+  'hub-both': { a: -0.095, b: 0.135, r: 0.066, az: -1.35, el: 0.35 }, 'hub-catches': { a: 0.006, b: 0.018, r: 0.0285, az: 0.25, el: 0.15 },
+}
 /** Out of the way in close-ups. */
 const STAND = new THREE.Group()
 /** Where to stand to reach each brake: round the bike, and up. */
@@ -358,17 +375,19 @@ function Bike() {
     invalidate()
   }, [spread, scope, view, invalidate])
 
-  const { show, look, pedalling, ring, cog, squeeze, spins } = useBike()
+  const { show, look, peek, pedalling, ring, cog, squeeze, spins, open } = useBike()
   useEffect(() => {
-    rig.motion.set({ show, pedalling, ring, cog, squeeze, spins })
+    rig.motion.set({ show, pedalling, ring, cog, squeeze, spins, open })
+    // The catches click too fast to follow.
+    rig.motion.pace = show === 'hub' && peek === 'hub-catches' ? 0.3 : 1
     invalidate()
-  }, [show, pedalling, ring, cog, squeeze, spins, invalidate])
+  }, [show, peek, pedalling, ring, cog, squeeze, spins, open, invalidate])
   const shown = useRef(false)
   useEffect(() => {
     if (show) actions.watch()
     else if (shown.current) actions.resetView()
     shown.current = show !== null
-  }, [show, look])
+  }, [show, look, peek])
 
   // Follow the repair from step to step, and stand back again afterwards.
   const job = useBike((s) => s.job)
@@ -426,8 +445,9 @@ function Bike() {
       // See through the caliper, to what is happening inside.
       if (show && LIT[show].includes(id)) return 1
       if (show === 'brake' && id === 'front-caliper') return look === 'pads' ? 0.22 : 0.3
+      if (isCut(show) && REPLACED[show].includes(id)) return 0
       // Close up, anything else would only be in the way.
-      if (show) return show === 'brake' && look === 'pads' ? 0 : 0.1
+      if (show) return show === 'brake' && look === 'pads' ? 0 : isCut(show) ? 0.05 : 0.1
       return reading && id !== selected ? 0.13 : 1
     }
     for (const [id, object] of rig.objects) {
@@ -440,7 +460,8 @@ function Bike() {
     hoseRefs.current.forEach((h, i) => {
       // In the brake demo, blue stands for the fluid being pushed along.
       const front = show === 'brake' && i === 0
-      if (h) paint(h, pushing ? (i === (pushing === 'front' ? 0 : 1) ? 1 : 0) : front ? 1 : show || reading || chaining ? 0.13 : 1, front ? '#2f7bff' : null)
+      if (h && isCut(show)) paint(h, 0, null)
+      else if (h) paint(h, pushing ? (i === (pushing === 'front' ? 0 : 1) ? 1 : 0) : front ? 1 : show || reading || chaining ? 0.13 : 1, front ? '#2f7bff' : null)
     })
     invalidate()
     // `fitted` because the chain swaps to a new mesh when the rear wheel moves.
@@ -486,9 +507,9 @@ function Bike() {
       link.matrix.makeScale(k, k, k).setPosition(c.x * (1 - k), c.y * (1 - k) - open * 0.012, c.z * (1 - k) + open * 0.022)
     }
 
-    // The freehub clicks whenever the wheel outruns the gears: 24 times a turn.
+    // The freehub clicks whenever the wheel outruns the gears.
     const { angle, speed, squeeze: pulled } = rig.motion
-    const clicks = Math.floor(((angle.wheel - angle.cassette) / (Math.PI * 2)) * 24)
+    const clicks = Math.floor(((angle.wheel - angle.cassette) / (Math.PI * 2)) * TEETH)
     if (rig.motion.active && clicks > turnedBy.current && (speed.wheel > speed.cassette || rig.motion.winding)) play('tick')
     turnedBy.current = clicks
     // Brake pads rubbing, or air getting out.
@@ -497,14 +518,15 @@ function Bike() {
     LIVE.paint(repair.grime)
     if (rig.motion.active) LIVE.place(rig.motion.path(), rig.motion.travel)
     const { show: showing } = useBike.getState()
-    STAND.visible = at?.kind !== 'push' || useBike.getState().mode !== 'workshop'
+    sections.update(isCut(showing) ? showing : null, useBike.getState().peek, rig.motion, dt, rig.calm)
+    STAND.visible = !isCut(showing) && (at?.kind !== 'push' || useBike.getState().mode !== 'workshop')
     for (const { side, mesh } of FLUID) {
       const from = 0.0134 + rig.motion.pad, to = 0.0195
       mesh.visible = showing === 'brake'
       mesh.scale.z = to - from
       mesh.position.z = side * (from + to) / 2
     }
-    placeLabels(labelSet(useBike.getState()), showing ? rig.motion.pad : mending?.side ? -repair.out[mending.side] / 1000 : 0, rig, (p) => g.toScreen(p), size.width, size.height)
+    placeLabels(labelSet(useBike.getState()), showing ? rig.motion.pad : mending?.side ? -repair.out[mending.side] / 1000 : 0, rig.motion.open, rig, (p) => g.toScreen(p), size.width, size.height)
     if (showing === 'brake') {
       hoseRefs.current[0]?.traverse((o) => {
         const m = (o as THREE.Mesh).material
@@ -570,6 +592,7 @@ function Bike() {
       <primitive object={repair.pump.group} />
       <primitive object={repair.lever.group} />
       <primitive object={repair.tools.group} />
+      <primitive object={sections.group} />
       <primitive object={repair.fresh.front} />
       <primitive object={repair.fresh.rear} />
       {HOSES.map(({ solids }, i) => (

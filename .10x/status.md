@@ -4,5 +4,5 @@
   reader.
 - Maintenance jobs: puncture live. Brake pads live. Chain cleaning live.
 - `main` goes live at once: merge a new feature only after approval on the private page.
-- Next: section view.
+- Section view: built, on the private page, waiting for approval. Nothing is planned after it.
 - Spec: `specs/2026-12-31-road-bike-explorer-design.md`. ADRs: `adrs/`.

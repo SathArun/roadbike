@@ -1,10 +1,12 @@
 import { stage } from '../job'
 import { LABELS, elements, type LabelSet } from '../scene/labels'
+import { isCut } from '../scene/motion'
 import { useBike } from '../store'
 
 /** Which names belong on the picture now, if any. */
 export function labelSet(s: ReturnType<typeof useBike.getState>): LabelSet | null {
   if (s.show === 'brake') return s.look
+  if (isCut(s.show)) return s.peek
   if (s.mode !== 'workshop' || !s.job?.side) return null
   const { kind } = stage(s.job, s.fitted)
   return kind === 'push' || kind === 'compare' ? `${kind}-${s.job.side}` : null

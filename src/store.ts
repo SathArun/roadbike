@@ -5,7 +5,7 @@ import { PARTS, PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
 import { COG } from './scene/chain'
-import type { Controls, Show } from './scene/motion'
+import { firstView, isCut, type Controls, type CutView, type Show } from './scene/motion'
 
 export type Mode = 'explore' | 'workshop'
 /** `parts` are circled on the bike: in red if they are in the way, in blue for a hint. */
@@ -29,6 +29,8 @@ interface State extends Controls {
   /** What just changed, for screen readers. */
   spoken: string
   look: Look
+  /** Cutaways: where to look from. */
+  peek: CutView
   fitted: Fitted
   /** Earlier states, newest last. */
   history: Fitted[]
@@ -44,10 +46,10 @@ interface State extends Controls {
   goal: Step | null
   guide: Guide | null
   guided: boolean
-  startShow: (show: Show) => void
+  startShow: (show: Show, peek?: CutView) => void
   endShow: () => void
   /** Work the bike in a demo. */
-  operate: (change: Partial<Controls & { look: Look }>) => void
+  operate: (change: Partial<Controls & { look: Look; peek: CutView }>) => void
   setMode: (mode: Mode) => void
   setSpread: (spread: number) => void
   setScope: (scope: GroupId | null) => void
@@ -139,14 +141,17 @@ export const useBike = create<State>((set, get) => {
     cog: COG,
     squeeze: 0,
     spins: 0,
+    open: 0,
     look: 'pads',
+    peek: 'headset-top',
 
-    startShow: (show) => {
+    startShow: (show, peek) => {
       // With reduced motion on, nothing moves until they ask for it.
       const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
       if (get().guide) get().endGuide()
       set((s) => ({
         show, mode: 'explore', spread: 0, scope: null, message: null, ring: 1, cog: COG, squeeze: 0, look: 'pads',
+        open: isCut(show) ? 1 : 0, peek: peek ?? (isCut(show) ? firstView(show) : s.peek),
         pedalling: show !== 'brake' && !calm, spins: show === 'brake' && !calm ? s.spins + 1 : s.spins,
       }))
     },

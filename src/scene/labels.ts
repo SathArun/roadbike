@@ -1,12 +1,15 @@
 import * as THREE from 'three'
+import { BB, REAR_AXLE, cogZ } from '../geometry'
 import type { PartId } from '../parts'
 import type { Side } from '../job'
 import type { Look } from '../store'
+import type { Cut, CutView } from './motion'
+import { catchAt, onCut } from './section'
 import { NEW_PADS, OPENS } from './repair'
 import type { Rig } from './rig'
 
 /** A close-up with names on it: a view of the brake demo, or a step of changing the pads. */
-export type LabelSet = Look | `push-${Side}` | `compare-${Side}`
+export type LabelSet = Look | CutView | `push-${Side}` | `compare-${Side}`
 
 /** Names pinned to things in a close-up. */
 interface Label {
@@ -15,8 +18,11 @@ interface Label {
   side: 'left' | 'right'
   part: PartId
   /** Point on the part, in its own space. `pad` is how far the pads have moved. */
-  at: (pad: number) => [number, number, number]
+  at: (pad: number, open: number) => [number, number, number]
 }
+/** A name on a cut face. `face` says which of the two. */
+const cutAt = (cut: Cut, text: string, side: Label['side'], r: number, along: number, face: 1 | -1): Label =>
+  ({ text, side, part: 'frame', at: (_, open) => onCut(cut, r, along, face, open) })
 /** Changing the pads, seen from the caliper's open side. `s` is the side of the disc on the left of the picture. */
 const pushing = (side: Side, s: 1 | -1): Label[] => {
   const x = Math.cos(OPENS[side]), y = Math.sin(OPENS[side])
@@ -42,6 +48,34 @@ const comparing = (side: Side): Label[] => {
 export const LABELS: Record<LabelSet, Label[]> = {
   'push-front': pushing('front', 1), 'push-rear': pushing('rear', -1),
   'compare-front': comparing('front'), 'compare-rear': comparing('rear'),
+  'headset-top': [
+    cutAt('headset', 'Top cap', 'left', 0.012, 0.1965, -1), cutAt('headset', 'Plug', 'left', 0.008, 0.162, -1), cutAt('headset', 'Frame', 'left', 0.024, 0.13, -1),
+    cutAt('headset', 'Stem', 'right', 0.0175, 0.178, 1), cutAt('headset', 'Balls', 'right', 0.0203, 0.1445, 1), cutAt('headset', 'Fork tube', 'right', 0.0128, 0.128, 1),
+  ],
+  'headset-bottom': [
+    cutAt('headset', 'Frame', 'left', 0.024, 0.02, -1), cutAt('headset', 'Fork', 'left', 0.021, -0.011, -1),
+    cutAt('headset', 'Fork tube', 'right', 0.0128, 0.022, 1), cutAt('headset', 'Balls', 'right', 0.0203, 0.0045, 1),
+  ],
+  'headset-both': [
+    cutAt('headset', 'Top bearing', 'left', 0.0203, 0.1445, -1), cutAt('headset', 'Bottom bearing', 'left', 0.0203, 0.0045, -1),
+    cutAt('headset', 'Stem', 'right', 0.0175, 0.178, 1), cutAt('headset', 'Frame', 'right', 0.024, 0.09, 1), cutAt('headset', 'Fork', 'right', 0.021, -0.011, 1),
+  ],
+  'bracket-both': [
+    cutAt('bracket', 'Bearing', 'left', 0.0168, -0.0443, -1), cutAt('bracket', 'Frame', 'left', 0.0233, -0.02, 1),
+    cutAt('bracket', 'Bearing ', 'right', 0.0168, 0.0443, -1), { text: 'Crank axle', side: 'right', part: 'frame', at: () => [BB[0] - 0.012, BB[1], 0.057] },
+  ],
+  'bracket-close': [
+    cutAt('bracket', 'Frame', 'left', 0.0233, 0.034, -1), { text: 'Axle', side: 'left', part: 'frame', at: () => [BB[0] - 0.012, BB[1], 0.032] },
+    cutAt('bracket', 'Cup', 'right', 0.023, 0.0445, -1), cutAt('bracket', 'Balls', 'right', 0.0168, 0.0443, -1), cutAt('bracket', 'Seal', 'right', 0.0185, 0.0481, 1),
+  ],
+  'hub-both': [
+    cutAt('hub', 'Hub shell', 'left', 0.0145, -0.02, -1), cutAt('hub', 'Wheel bearing', 'left', 0.0137, -0.0345, 1), { text: 'Axle', side: 'left', part: 'frame', at: () => [REAR_AXLE[0] - 0.0075, REAR_AXLE[1], -0.072] },
+    cutAt('hub', 'Gears', 'right', 0.05, cogZ(9), -1), cutAt('hub', 'Drum', 'right', 0.0165, 0.04, 1), cutAt('hub', 'Drum bearing', 'right', 0.0129, 0.0535, 1),
+  ],
+  'hub-catches': [
+    { text: 'Catch', side: 'left', part: 'frame', at: catchAt }, { text: 'Drum', side: 'left', part: 'frame', at: () => [REAR_AXLE[0] - 0.0068, REAR_AXLE[1] - 0.0081, 0.0155] },
+    { text: 'Wheel’s teeth', side: 'right', part: 'frame', at: () => [REAR_AXLE[0] + 0.0172, REAR_AXLE[1] + 0.01, 0.0165] }, { text: 'Axle', side: 'right', part: 'frame', at: () => [REAR_AXLE[0] + 0.003, REAR_AXLE[1] - 0.002, 0.0195] },
+  ],
   pads: [
     { text: 'Hose', side: 'left', part: 'front-caliper', at: () => [-0.003, 0.034, -0.012] },
     { text: 'Fluid', side: 'left', part: 'front-caliper', at: () => [-0.007, 0.002, -0.0188] },
@@ -65,14 +99,14 @@ export const elements = new Map<string, { name: HTMLElement | null; line: SVGLin
 /** Height of a name plus the space below it, and what the title and buttons cover. */
 const ROW = 32, TOP = 66, BOTTOM = 64, EDGE = 10
 
-export function placeLabels(look: LabelSet | null, pad: number, rig: Rig, toScreen: (p: THREE.Vector3) => { x: number; y: number }, width: number, height: number) {
+export function placeLabels(look: LabelSet | null, pad: number, open: number, rig: Rig, toScreen: (p: THREE.Vector3) => { x: number; y: number }, width: number, height: number) {
   if (!look) return
   for (const side of ['left', 'right'] as const) {
     const rows = LABELS[look].filter((l) => l.side === side).map((l) => {
       const { pos, quat } = rig.shown.get(l.part)!
       // Parts that spin keep their label still.
       const turn = l.part === 'front-rotor' ? new THREE.Quaternion() : quat
-      const p = toScreen(new THREE.Vector3(...l.at(pad)).applyQuaternion(turn).add(pos))
+      const p = toScreen(new THREE.Vector3(...l.at(pad, open)).applyQuaternion(turn).add(pos))
       return { l, p, y: p.y - 13 }
     }).sort((a, b) => a.y - b.y)
     // Keep names level with what they point at, without touching one another.
