@@ -102,3 +102,11 @@ drawing the canvas component again resets the picture quality.
 - Taking the pads out and putting them in has its own view, from the brake's side: the
   frame hides the back brake from the gear side. Touching the caliper then grabs the pads.
 - README pictures come from `npm run shots`.
+
+# Maintenance job: clean the chain
+- 6 steps, no parts come off: measure wear, scrub, wipe, pick an oil, oil, wipe again.
+- The pedals are dragged backwards (or a button). `Motion.wind` turns the cranks, chain and
+  cassette; the wheel stays still, as on a real bike.
+- Each link's colour comes from how far the chain has run past the tool, so nothing extra is saved.
+- One drag can't run on into the next step, so there is time to read it.
+- Simplified: the gears are not shown dirty, and oil is drawn blue so that it can be seen.

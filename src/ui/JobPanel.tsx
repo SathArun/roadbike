@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { card } from '../cards'
-import { FULL, PUSHES, SQUEEZES, STEPS, bubbling, onSpot, stage, type Job, type JobKind, type Puncture, type Stage } from '../job'
+import { FULL, PRESSES, PUSHES, SQUEEZES, STEPS, bubbling, isWinding, onSpot, stage, wind, wound, type Chain, type Job, type JobKind, type Puncture, type Stage, type Winding } from '../job'
 import { PARTS, PART_IDS, type PartId } from '../parts'
 import { actions } from '../scene/Scene'
 import { useBike } from '../store'
@@ -57,10 +57,21 @@ const PADS: Partial<Record<Stage['kind'], Words>> = {
   done: { title: 'Done! Now bed them in', text: 'New pads are weak at first. Somewhere safe, get up to speed and slow to walking pace about 20 times, without skidding or stopping. You’ll feel the brake get stronger.' },
 }
 
+const CHAIN: Partial<Record<Stage['kind'], Words>> = {
+  done: { title: 'Done! Clean and quiet', text: 'Oil it again when it squeaks, or after a wet ride. Clean it when it looks black. If oil got on the brake disc, wipe the disc with brake cleaner.' },
+}
+
 const WORDS: Record<Exclude<Stage['kind'], 'move'>, Words> = {
   push: { title: 'Push the pistons back', tool: 'A plastic tyre lever', text: 'As pads wear, the pistons creep out. Make room for the thicker new pads by twisting the lever between the old ones, which protect the pistons.' },
   compare: { title: 'Old pads and new', text: 'The orange part does the braking, and it has nearly gone. Resin pads are quiet. Metal ones last longer, but never use them on a disc marked “resin pads only”.' },
   squeeze: { title: 'Squeeze until it’s firm', text: 'Never skip this. The first squeezes may do nothing, because the pistons have to move out to meet the new pads. Check both brakes before you ride.' },
+  measure: { title: 'Is it worn out?', tool: 'A chain checker', text: 'Chains get longer as their pins wear, and a worn one ruins the gears. So measure it before you clean it. Hook one end in and let the other drop.' },
+  healthy: { title: 'It’s good to clean', text: 'The other end stays up, so this chain has life left. If it drops right in, fit a new chain instead.' },
+  scrub: { title: 'Scrub off the dirt', tool: 'A brush and chain cleaner', text: 'Hold the wet brush on the chain and turn the pedals backwards. Once the copper link is back, you’ve done it all. Keep cleaner off the brake disc.' },
+  wipe: { title: 'Wipe it dry', tool: 'An old cloth', text: 'Hold the cloth round the chain and pedal backwards again. Oil won’t stick to a wet chain, so let it dry fully.' },
+  lube: { title: 'Pick an oil', text: 'Dry oil stays cleaner but washes off in rain. Wet oil lasts in bad weather but picks up more dirt. Don’t use car oil or WD-40’s basic spray.' },
+  oil: { title: 'Oil every link', tool: 'Chain oil', text: 'One small drop on each roller, on the inside of the loop. Pedal backwards slowly as you go. Then give it a few minutes to soak in.' },
+  buff: { title: 'Wipe off the extra', tool: 'A clean cloth', text: 'Only the oil inside the links helps. Oil left outside picks up grit, so wipe until the chain feels nearly dry.' },
   choose: { title: 'Which tyre is flat?', text: 'The front is easier. The back has the chain and gears to work round. The bike starts in one piece.' },
   find: { title: 'Find the hole', text: 'We’ve pumped some air in. Slide the wet sponge round the tube and stop where you see bubbles.' },
   thorn: { title: 'Find what did it', text: 'There’s a thorn in the tyre, in line with the hole. Leave it in and you’ll get another flat. Tap it to pull it out, then feel inside for more.' },
@@ -102,20 +113,30 @@ function Press({ id, label, value, most, says, press }: { id: string; label: str
   )
 }
 
+/** Steps done by pedalling backwards, by hand on the bike or with a button. */
+function Wind({ job, kind }: { job: Chain; kind: Winding }) {
+  const repair = useBike((s) => s.repair)
+  const value = wound(job, kind)
+  return <Press id="pedal" label="Pedal back" value={value} most={1} says={value === 0 ? 'or drag the pedals' : `${Math.round(value * 100)}% done`} press={() => repair(wind(job, kind, 1 / PRESSES))} />
+}
+
+const TITLES: Record<JobKind, string> = { puncture: 'Fix a puncture', pads: 'New brake pads', chain: 'Clean the chain' }
+
 /** Takes the place of the workshop panel while a repair is under way. */
 export function JobPanel({ job }: { job: Job }) {
   const { fitted, history, repair, endJob } = useBike()
   const at = stage(job, fitted)
   const steps = STEPS[job.kind]
-  const words = at.kind === 'move' ? moveWords(job.kind, at.part, at.on) : (job.kind === 'pads' && PADS[at.kind]) || WORDS[at.kind]
+  const words = at.kind === 'move' ? moveWords(job.kind, at.part, at.on) : (job.kind === 'pads' && PADS[at.kind]) || (job.kind === 'chain' && CHAIN[at.kind]) || WORDS[at.kind]
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => { scroller.current?.scrollTo(0, 0) }, [words.title])
   const whole = fitted.size === PART_IDS.length
   return (
     <div className="job">
       <div className="top">
-        <b>{at.kind === 'choose' ? (job.kind === 'pads' ? 'New brake pads' : 'Fix a puncture') : at.kind === 'done' ? 'All done' : `Step ${at.n} of ${steps}`}</b>
-        <button id="undo" disabled={history.length === 0 || at.kind === 'choose'} onClick={actions.undo}>Undo</button>
+        <b>{at.kind === 'choose' ? TITLES[job.kind] : at.kind === 'done' ? 'All done' : `Step ${at.n} of ${steps}`}</b>
+        {/* Nothing comes off to clean the chain, so there is nothing to undo. */}
+        {(job.kind !== 'chain' || at.kind === 'move') && <button id="undo" disabled={history.length === 0 || at.kind === 'choose'} onClick={actions.undo}>Undo</button>}
         <button id="stop-job" onClick={endJob}>{at.kind === 'done' ? 'Close' : 'Stop'}</button>
       </div>
       <div className="reach" role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={steps} aria-valuenow={at.n}><i style={{ width: `${(at.kind === 'done' ? 1 : Math.max(0, at.n - 1) / steps) * 100}%` }} /></div>
@@ -155,6 +176,15 @@ export function JobPanel({ job }: { job: Job }) {
           </>
         )}
         {at.kind === 'squeeze' && job.kind === 'pads' && <Press id="squeeze-lever" label="Squeeze" value={job.firm} most={SQUEEZES} says={['Loose', 'Still loose', 'Getting firmer', 'Nearly firm'][job.firm]} press={() => repair({ firm: job.firm + 1 })} />}
+        {at.kind === 'measure' && <button id="check" className="main" onClick={() => repair({ checked: true })}>Check it</button>}
+        {at.kind === 'healthy' && <button id="begin" className="main" onClick={() => repair({ begun: true })}>Start cleaning</button>}
+        {at.kind === 'lube' && (
+          <>
+            <button id="dry" className="main" onClick={() => repair({ oil: 'dry' })}>Use dry oil</button>
+            <button id="wet" className="main" onClick={() => repair({ oil: 'wet' })}>Use wet oil</button>
+          </>
+        )}
+        {job.kind === 'chain' && isWinding(at.kind) && <Wind job={job} kind={at.kind} />}
         {at.kind === 'done' && !whole && <button className="main" onClick={actions.rebuild}>Put the other parts back</button>}
       </div>
     </div>

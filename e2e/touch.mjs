@@ -493,6 +493,55 @@ async function play(name, device) {
   await page.click('#stop-job')
   }
 
+  // --- Cleaning the chain: the pedals are dragged round backwards ---
+  await page.click('#job-chain'); await still()
+  await tap(await at('chain', [-0.15, name === 'laptop' ? -0.11 : -0.08, 0.045]))
+  await heading('It’s good to clean')
+  await page.click('#begin'); await still(); await shot('k-scrub')
+  const middle = await at('right-crank', [0, 0, 0.07])
+  const reach = touch ? 55 : 110
+  /** Once round for every 1. More than 0 is backwards, which is anticlockwise from this side. */
+  const turn = async (times, from = 0.4) => {
+    const spot = (k) => off(middle, Math.cos(from + k * Math.PI * 2) * reach, -Math.sin(from + k * Math.PI * 2) * reach)
+    await send('touchStart', [spot(0)])
+    const steps = Math.ceil(Math.abs(times) * 20)
+    for (let i = 1; i <= steps; i++) { await send('touchMove', [spot((times * i) / steps)]); await page.waitForTimeout(12) }
+    await send('touchEnd', [])
+    await still()
+  }
+  const facing = await view()
+  await turn(-0.4)
+  assert.equal((await job()).scrubbed, 0, `${name}: pedalling forwards should not clean`)
+  assert.equal(await message(), 'Turn the pedals backwards.')
+  await turn(1)
+  assert.equal(await message(), null, `${name}: still told off after turning the right way`)
+  const { scrubbed } = await job()
+  assert.ok(Math.abs(scrubbed - 52 / 108) < 0.04, `${name}: one turn cleaned ${scrubbed}`)
+  assert.equal((await view()).az, facing.az, `${name}: the view should stay put`)
+  await shot('l-half')
+  // Carrying on past the end stops there, rather than starting the next step.
+  await turn(1.4)
+  await heading('Wipe it dry')
+  assert.equal((await job()).wiped, 0, `${name}: one drag ran into the next step`)
+  for (let i = 0; i < 3; i++) await page.click('#pedal')
+  await heading('Pick an oil')
+  // A faded part can't be pulled off here.
+  const seat = await at('rear-wheel', [0.1, 0.2, 0])
+  await drag(seat, off(seat, 10, 90))
+  assert.ok(await on('rear-wheel'), `${name}: the wheel came off while cleaning`)
+  await page.click('#dry'); await heading('Oil every link')
+  for (let i = 0; i < 3; i++) await page.click('#pedal')
+  await heading('Wipe off the extra')
+  await page.waitForTimeout(1000); await still()
+  await turn(2.2)
+  await heading('Done! Clean and quiet')
+  await page.waitForTimeout(1400); await still()
+  assert.equal(await page.evaluate(() => window.__bike.rig.motion.active), false, `${name}: the pedals did not come to rest`)
+  const crank = await page.evaluate(() => window.__bike.rig.objects.get('right-crank').quaternion.toArray())
+  assert.ok(Math.abs(crank[2]) < 1e-6, `${name}: the crank is not back in place`)
+  await page.click('#stop-job')
+  await heading('Pull the bike apart')
+
   assert.deepEqual(errors, [], `${name}: console errors`)
   } catch (e) { await shot('FAILED').catch(() => {}); throw e }
   await context.close()

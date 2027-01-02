@@ -304,6 +304,8 @@ export class Rig {
       const s = this.shown.get(id)!
       s.pos.copy(b.pos)
       s.quat.copy(b.quat)
+      // Pedalling backwards to clean the chain.
+      if (this.motion.active && b.mode === 'mounted' && !b.steps.length) this.motion.turn(id, s.pos, s.quat, LIFT)
       if (k > 0) {
         const pos = this.explorePos(id), quat = new THREE.Quaternion()
         this.motion.turn(id, pos, quat, LIFT)

@@ -10,11 +10,11 @@ phone or a computer.
   pedal, change gear and brake to see how it works.
 - **Workshop:** pull parts off by touch, in a realistic order, and put them back. With
   hints and undo, and progress is saved in the browser.
-- **Repairs:** fix a puncture or change the brake pads, step by step, on the same bike.
+- **Repairs:** fix a puncture, change the brake pads or clean the chain, step by step, on the same bike.
 
-| See how it works | Take it apart | Fix a puncture | Change brake pads |
-|---|---|---|---|
-| ![Close-up of the brake pads closing on the disc, with labels](docs/braking.png) | ![Every part laid out on the floor around the frame](docs/workshop.png) | ![Bubbles from an inner tube showing where the hole is](docs/puncture.png) | ![A tyre lever pushing the brake pistons back, with labels](docs/pads.png) |
+| See how it works | Take it apart | Fix a puncture | Change brake pads | Clean the chain |
+|---|---|---|---|---|
+| ![Close-up of the brake pads closing on the disc, with labels](docs/braking.png) | ![Every part laid out on the floor around the frame](docs/workshop.png) | ![Bubbles from an inner tube showing where the hole is](docs/puncture.png) | ![A tyre lever pushing the brake pistons back, with labels](docs/pads.png) | ![A brush turning a black chain clean as the pedals go backwards](docs/chain.png) |
 
 Changes to `main` are tested and put on <https://satharun.github.io/roadbike/> by
 `.github/workflows/pages.yml`.

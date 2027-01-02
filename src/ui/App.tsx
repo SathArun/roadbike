@@ -116,7 +116,7 @@ function ExplorePanel() {
         <h3>How it comes off</h3><p>{c.off}</p>
         <div className="tool"><ToolIcon tool={c.tool.icon} /><p>{c.tool.name}</p></div>
         {c.care && <div className="care"><h3>Take care</h3><p>{c.care}</p></div>}
-        {repair && <p><button id="card-job" className="main" onClick={() => actions.startJob(repair.kind, repair.side)}>{repair.kind === 'pads' ? 'Learn to change the pads' : 'Learn to fix a puncture'}</button></p>}
+        {repair && <p><button id="card-job" className="main" onClick={() => actions.startJob(repair.kind, repair.side)}>{{ pads: 'Learn to change the pads', puncture: 'Learn to fix a puncture', chain: 'Learn to clean it' }[repair.kind]}</button></p>}
         {part.travelsWith && <button className="main" onClick={() => setMode('workshop')}>Try it in the workshop</button>}
       </div>
     </>
@@ -161,8 +161,8 @@ function WorkshopPanel() {
         ) : (
           <>
             <h2>Pull the bike apart</h2>
-            <p>Drag a part off, then drag it back. Some are blocked until others come off. Or learn a real repair:</p>
-            <div className="do"><button id="job" className="main" onClick={() => actions.startJob('puncture', null)}>Fix a puncture</button><button id="job-pads" className="main" onClick={() => actions.startJob('pads', null)}>New brake pads</button></div>
+            <p>Drag a part off, then drag it back. Some are blocked until others come off. Or learn a real job:</p>
+            <div className="do"><button id="job" className="main" onClick={() => actions.startJob('puncture', null)}>Puncture</button><button id="job-pads" className="main" onClick={() => actions.startJob('pads', null)}>Brake pads</button><button id="job-chain" className="main" onClick={() => actions.startJob('chain', 'rear')}>Clean chain</button></div>
           </>
         )}
       </div>

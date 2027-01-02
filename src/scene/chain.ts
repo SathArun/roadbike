@@ -76,7 +76,16 @@ export function chainPath(ringR: number, ringZ: number, cogR: number, cog: numbe
   }
 }
 
-const plateShape = () => new THREE.BoxGeometry(0.0155, 0.008, 0.001)
+/** Two round ends with a waist between them, reaching from one roller to the next. */
+function plateShape() {
+  const half = 0.00635, r = 0.0042, waist = 0.0026, turn = 0.75
+  const s = new THREE.Shape()
+  s.absarc(half, 0, r, -Math.PI + turn, Math.PI - turn)
+  s.quadraticCurveTo(0, waist * 0.8, -half + r * Math.cos(turn), r * Math.sin(turn))
+  s.absarc(-half, 0, r, turn, Math.PI * 2 - turn)
+  s.quadraticCurveTo(0, -waist * 0.8, half - r * Math.cos(turn), -r * Math.sin(turn))
+  return new THREE.ExtrudeGeometry(s, { depth: 0.0008, bevelEnabled: false, curveSegments: 7 }).translate(0, 0, -0.0004)
+}
 const rollerShape = () => new THREE.CylinderGeometry(0.0036, 0.0036, 0.0036, 8).rotateX(Math.PI / 2)
 
 /** The link that opens to take the chain off. It is on the lower run, and a different colour. */
@@ -108,6 +117,18 @@ function eachLink(path: Path, travel: number, links: number, plate: (m: THREE.Ma
 const stillPath = (slack: boolean) => chainPath(gearRadius(RINGS.big.teeth), RINGS.big.z, gearRadius(COGS[COG]), COG, 0, slack)
 const linkCount = (path: Path, slack: boolean) => (slack ? Math.round(path.total / 0.0254) * 2 : LINKS)
 
+/** A brush, rag or bottle is held this far along the chain. The quick link starts just before it, so once round is easy to see. */
+const TOOL = (() => {
+  const path = stillPath(false)
+  const d = ((quickLink(LINKS) + 0.5) / LINKS) * path.total + 0.045
+  const a = path.at(d), b = path.at(d + 0.004)
+  return { d, pos: a, angle: Math.atan2(b.y - a.y, b.x - a.x), total: path.total }
+})()
+export const toolAt = { pos: TOOL.pos, angle: TOOL.angle }
+export const CHAIN_LENGTH = TOOL.total
+/** How a link looks before cleaning, then after the brush, the rag, the oil and the last wipe. */
+const LOOKS = ['#241a13', '#ffffff', '#a9adb6', '#2459e6', '#a9adb6']
+
 /** The still chain, as one shape. Slack is how it hangs with the rear wheel out. */
 export function chainLinks(slack: boolean): Solid[] {
   const path = stillPath(slack), links = linkCount(path, slack)
@@ -132,12 +153,32 @@ export function liveChain() {
     return mesh
   }
   const plates = make(plateShape(), 'grey', LINKS * 2), rollers = make(rollerShape(), 'metal', LINKS)
+  const looks = LOOKS.map((c) => new THREE.Color(c)), copper = new THREE.Color(COLOURS.copper.color)
+  const white = new THREE.Color('#ffffff'), grey = new THREE.Color(COLOURS.grey.color)
+  let painted: number | null | undefined
   ;(plates.material as THREE.MeshStandardMaterial).color.set('#ffffff')
-  for (let i = 0; i < LINKS * 2; i++) plates.setColorAt(i, new THREE.Color(COLOURS[i >> 1 === quickLink(LINKS) ? 'copper' : 'grey'].color))
+  /** Colour each link by what it has been through after this many laps, or as new for null. */
+  const paint = (laps: number | null) => {
+    if (laps === painted) return
+    painted = laps
+    const pitch = TOOL.total / LINKS
+    for (let i = 0; i < LINKS; i++) {
+      // Share of a lap before this link reaches the tool.
+      const wait = (TOOL.d / TOOL.total - ((i + 0.5) * pitch) / TOOL.total + 1) % 1
+      const look = laps === null ? null : Math.min(LOOKS.length - 1, Math.max(0, Math.floor(laps - wait) + 1))
+      const plate = i === quickLink(LINKS) ? copper : look === null ? grey : looks[look]
+      plates.setColorAt(i * 2, plate)
+      plates.setColorAt(i * 2 + 1, plate)
+      rollers.setColorAt(i, look === null ? white : looks[look])
+    }
+    plates.instanceColor!.needsUpdate = rollers.instanceColor!.needsUpdate = true
+  }
+  paint(null)
   const group = new THREE.Group().add(plates, rollers)
   group.visible = false
   return {
     group,
+    paint,
     place(path: Path, travel: number) {
       eachLink(path, travel, LINKS, (m, i) => plates.setMatrixAt(i, m), (m, i) => rollers.setMatrixAt(i, m))
       plates.instanceMatrix.needsUpdate = rollers.instanceMatrix.needsUpdate = true

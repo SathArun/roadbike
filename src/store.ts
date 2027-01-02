@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { hintText, nextStep, stepTowards, type Aim, type Step } from './hints'
-import { newJob, type Job, type JobKind, type Pads, type Puncture, type Side } from './job'
+import { newJob, type Chain, type Job, type JobKind, type Pads, type Puncture, type Side } from './job'
 import { PARTS, PART_IDS, type GroupId, type PartId } from './parts'
 import { whyBlocked, type Fitted } from './rules'
 import { load, save } from './save'
@@ -22,7 +22,7 @@ interface State extends Controls {
   job: Job | null
   startJob: (kind: JobKind, side: Side | null) => void
   /** Get on with the repair. */
-  repair: (change: Partial<Omit<Puncture, 'kind'>> | Partial<Omit<Pads, 'kind'>>) => void
+  repair: (change: Partial<Omit<Puncture, 'kind'>> | Partial<Omit<Pads, 'kind'>> | Partial<Omit<Chain, 'kind'>>) => void
   endJob: () => void
   sound: boolean
   setSound: (sound: boolean) => void

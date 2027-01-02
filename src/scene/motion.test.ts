@@ -35,6 +35,26 @@ describe('working parts', () => {
     expect(metresPerTurn(1, 5, 0.336)).toBeCloseTo(6.46, 1)
   })
 
+  it('turn backwards to clean the chain, and leave the wheel still', () => {
+    const m = new Motion()
+    const length = m.path().total
+    m.wind(length)
+    run(m, 1)
+    expect(m.busy).toBe(false)
+    expect(m.travel).toBe(-length)
+    // A little over two turns of the pedals for the whole chain.
+    expect(m.angle.crank / (Math.PI * 2)).toBeCloseTo(-LINKS / 52, 1)
+    expect(m.angle.wheel).toBe(0)
+    m.wind(null)
+    run(m, 1)
+    expect(m.active).toBe(false)
+    expect(m.angle.crank).toBeCloseTo(0)
+    m.wind(length / 2)
+    m.halt()
+    run(m, 1 / 60)
+    expect(m.active).toBe(false)
+  })
+
   it('let the wheel roll on when pedalling stops', () => {
     const m = new Motion()
     m.set(at({}))

@@ -115,8 +115,20 @@ async function audit(name, options) {
   await check('pads: squeeze')
   for (let i = 0; i < 4; i++) await page.click('#squeeze-lever')
   await check('pads: done')
+  await page.click('#stop-job')
+  await page.click('#job-chain')
+  await check('chain: measure')
+  await page.click('#check')
+  await check('chain: healthy')
+  await page.click('#begin')
+  await check('chain: scrub')
+  for (let i = 0; i < 6; i++) await page.click('#pedal')
+  await check('chain: oils')
+  await page.click('#wet')
+  for (let i = 0; i < 6; i++) await page.click('#pedal')
+  await check('chain: done')
   assert.deepEqual(problems, [])
-  return 'no problems on 20 screens'
+  return 'no problems on 25 screens'
 }
 
 /** Read about a part, take one off, put it back, and run a demo, without a pointer. */
@@ -188,7 +200,11 @@ async function keyboard() {
   await press('job-pads'); await press('job-rear')
   for (const id of ['act', 'act', 'push', 'push', 'push', 'act', 'resin', 'act', 'act', 'act', ...Array(4).fill('squeeze-lever')]) await press(id)
   await page.waitForFunction(() => document.querySelector('h2').textContent === 'Done! Now bed them in')
-  return 'whole session and both repairs by keyboard'
+  await press('stop-job')
+  await press('job-chain')
+  for (const id of ['check', 'begin', ...Array(6).fill('pedal'), 'dry', ...Array(6).fill('pedal')]) await press(id)
+  await page.waitForFunction(() => document.querySelector('h2').textContent === 'Done! Clean and quiet')
+  return 'whole session and all three jobs by keyboard'
 }
 
 async function sound() {
